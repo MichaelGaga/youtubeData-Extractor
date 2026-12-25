@@ -11,11 +11,10 @@ from typing import Callable, Dict, List, Optional, Tuple
 import requests
 
 from . import paths
+from .ai import Ai, AiGone, NoAnswer, chat
 from .namematch import match, plain
 
 CARD_URL = "https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard"
-CONTEXT, CONTEXT_STEP = 16384, 8192    # the AI's memory: grows in steps so the whole transcript always fits
-ANSWER_ROOM = 16000                   # kept free for the AI to think and answer
 SAME_SEC = 90                         # the same note twice within this long is one note
 NICKNAMES = {"mvp": "Michael Page", "michael venom page": "Michael Page", "do bronx": "Charles Oliveira",
              "poatan": "Alex Pereira", "volk": "Alexander Volkanovski", "dricus": "Dricus Du Plessis"}
@@ -217,23 +216,6 @@ def event_for(v: Video, events: List[Event]) -> Event:
 
 
 # ---- the AI (same Ollama call as your Auto-Titler) -------------------------------------
-def ollama_base(address: str) -> str:
-    a = address.strip().rstrip("/")
-    if a and "://" not in a:
-        a = "http://" + a
-    if a and a.count(":") < 2:
-        a += ":11434"
-    return a
-
-
-def ollama_models(address: str) -> List[str]:
-    r = requests.get(f"{ollama_base(address)}/api/tags", timeout=10)
-    r.raise_for_status()
-    names = [m.get("name") or m.get("model") for m in r.json().get("models", [])]
-    want = ("gpt-oss", "qwen", "gemma", "llama", "mistral")
-    return sorted(names, key=lambda n: next((i for i, w in enumerate(want) if n.startswith(w)), 9))
-
-
 KINDS = ["pick", "lean", "prop", "pass", "what happened", "fighter news", "opinion"]
 SHAPE = {"type": "object", "required": ["notes"], "properties": {"notes": {"type": "array", "items": {
     "type": "object", "required": ["fighter", "kind", "bet", "odds", "stake", "who", "reason", "words", "sec"],
@@ -262,79 +244,14 @@ Answer with JSON only, like this: {"notes": [{"fighter": "", "kind": "", "bet": 
 "reason": "", "words": "", "sec": 0}]}"""
 
 
-class AiGone(RuntimeError):
-    """Ollama didn't answer at all: off, or it took too long."""
-
-
-class NoAnswer(ValueError):
-    """The AI gave nothing usable. The message says why, in words for the page."""
-
-
-def model_limit(address: str, model: str) -> int:
-    """The most this model can hold, or 0 if Ollama doesn't say."""
-    try:
-        r = requests.post(f"{ollama_base(address)}/api/show", timeout=10, json={"model": model})
-        r.raise_for_status()
-        info = r.json().get("model_info") or {}
-    except (requests.RequestException, ValueError):
-        return 0
-    return next((int(n) for k, n in info.items() if k.endswith(".context_length")), 0)
-
-
-def context_for(address: str, model: str, text: str) -> int:
-    """Memory for the whole transcript plus an answer. Ollama quietly drops whatever doesn't fit, so never ask for less."""
-    need = len(text) // 3 + ANSWER_ROOM                      # captions run at about 3.5 letters a token
-    size = max(CONTEXT, -(-need // CONTEXT_STEP) * CONTEXT_STEP)
-    if size <= CONTEXT:
-        return size
-    limit = model_limit(address, model)
-    if limit and need > limit:
-        raise NoAnswer(f"This video is too long for {model} to read whole. Pick a model with a bigger context.")
-    return min(size, limit) if limit else size
-
-
-# gpt-oss sometimes talks to itself before the real answer: "We need to produce... Let's write..."
-SELF_TALK = re.compile(r"\s*(?:The (?:assistant|user)\b|We (?:need to|should|must|have to)\b|"
-                       r"Let's (?:produce|write|craft|answer|provide)\b)[^\n]*?(?:[.!?](?!\d)|(?=\n))")
-
-
-def tidy_answer(text: str) -> str:
-    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
-    while m := SELF_TALK.match(text):
-        text = text[m.end():]
-    return text.strip()
-
-
-def chat(address: str, model: str, system: str, user: str, shape: Optional[dict] = None, think: str = "medium") -> str:
-    """Asks twice if need be: a model that thinks too long can run out of room and answer nothing.
-    think is for gpt-oss only: low is quicker, but it makes things up."""
-    size = context_for(address, model, system + user)
-    for temperature in (0.1, 0.5):
-        try:
-            r = requests.post(f"{ollama_base(address)}/api/chat", timeout=900, json={
-                "model": model, "stream": False, **({"format": shape} if shape else {}),
-                **({"think": think} if "gpt-oss" in model else {}),
-                "options": {"temperature": temperature, "num_ctx": size, "num_predict": ANSWER_ROOM},   # or it can loop for ever
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
-            r.raise_for_status()
-        except requests.RequestException as ex:
-            raise AiGone(f"The AI didn't answer ({ex.__class__.__name__}). Is the Ollama PC still on? The transcript "
-                         "is saved, so it won't be pulled again.")
-        got = r.json()
-        text = tidy_answer((got.get("message") or {}).get("content") or "")
-        if text and got.get("done_reason") != "length":
-            return text
-    raise NoAnswer("The AI ran out of room before it finished, twice. Try again, or try another model." if text
-                   else "The AI gave an empty answer, twice. Try again, or try another model.")
-
-
 def known_fights(card: Event) -> str:
     return ("The fights it is about:\n" + "\n".join(f"{a} vs {b}" for a, b in card.fights)) if card.fights else ""
 
 
-def ask(address: str, model: str, v: Video, card: Event, plain_json: bool = False) -> List[dict]:
+def ask(ai: Ai, v: Video, card: Event, plain_json: bool = False) -> List[dict]:
     rules = RULES.replace("{card}", known_fights(card)) + f"\nThe video is called: {v.title}"
-    text = chat(address, model, rules + (SHAPE_IN_WORDS if plain_json else ""), transcript(v), None if plain_json else SHAPE)
+    plain_json = plain_json or ai.online             # not every online AI can be held to a shape
+    text = chat(ai, rules + (SHAPE_IN_WORDS if plain_json else ""), transcript(v), None if plain_json else SHAPE)
     found = json.loads(text[text.find("{"): text.rfind("}") + 1])        # nothing readable raises ValueError
     return [n for n in found["notes"] if isinstance(n, dict)]
 
@@ -384,10 +301,10 @@ def sentences(v: Video) -> str:
     return "\n".join(f"[{int(s)}]{t}" for s, t in out)
 
 
-def own_prompt(address: str, model: str, v: Video, card: Event, prompt: str) -> str:
+def own_prompt(ai: Ai, v: Video, card: Event, prompt: str) -> str:
     """Runs the typed prompt over the whole transcript in one go."""
     rules = PROMPT_RULES.replace("{title}", v.title).replace("{card}", known_fights(card)).replace("{prompt}", prompt)
-    return chat(address, model, rules, sentences(v))
+    return chat(ai, rules, sentences(v))
 
 
 def answer_html(text: str, v: Video) -> str:
@@ -612,7 +529,7 @@ def write_page(videos: List[Video], notes: List[dict], events: Dict[str, Event],
 
 
 # ---- the whole run ----------------------------------------------------------------------------
-def run(items: List[dict], start: dt.date, end: dt.date, address: str, model: str,
+def run(items: List[dict], start: dt.date, end: dt.date, ai: Ai,
         log: Callable = print, stop: Callable = lambda: False, prompt: str = "", notes_too: bool = True) -> Tuple[Path, dict]:
     """Reads only the videos in items: the ones that were ticked."""
     captions = {"typed": "typed", "automatic": "automatic", "none": "no"}
@@ -647,7 +564,7 @@ def run(items: List[dict], start: dt.date, end: dt.date, address: str, model: st
         if prompt:
             log(f"Your prompt on \"{v.title[:50]}\"")
             try:
-                answers[v.id] = own_prompt(address, model, v, ev, prompt)
+                answers[v.id] = own_prompt(ai, v, ev, prompt)
             except (NoAnswer, AiGone) as ex:
                 trouble[v.id] = str(ex)
                 log(f"  {ex}")
@@ -663,7 +580,7 @@ def run(items: List[dict], start: dt.date, end: dt.date, address: str, model: st
         log(f"AI reading \"{v.title[:50]}\"")
         for plain_json in (False, True):             # some models ignore the set shape, so ask again in words
             try:
-                got = [check_note(n, v, ev) for n in ask(address, model, v, ev, plain_json)]
+                got = [check_note(n, v, ev) for n in ask(ai, v, ev, plain_json)]
                 log(f"  {len(got)} notes")
                 notes += got
                 break
@@ -682,8 +599,8 @@ def run(items: List[dict], start: dt.date, end: dt.date, address: str, model: st
     notes = tidy(notes)
     counts = {"videos": len(videos), "captions": sum(bool(v.lines) for v in videos), "notes": len(notes),
               "to check": sum(bool(n["doubts"]) for n in notes)}
-    page = write_page(videos, notes, used, start, end, trouble, prompt, answers, notes_too, model)
-    remember(page, videos, prompt, model)
+    page = write_page(videos, notes, used, start, end, trouble, prompt, answers, notes_too, ai.model)
+    remember(page, videos, prompt, ai.model)
     return page, counts
 
 

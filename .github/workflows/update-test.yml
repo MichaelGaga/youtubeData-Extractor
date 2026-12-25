@@ -41,6 +41,10 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest -q
 
+      - name: Knock on every online AI with a made-up key
+        continue-on-error: true
+        run: python tools/check_ais.py
+
       - name: Pictures of the update bar
         continue-on-error: true
         env:

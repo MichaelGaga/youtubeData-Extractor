@@ -48,8 +48,8 @@ class Guide:
                  p.table, lambda: bool(p.ticked())),
             Step("Tell the AI what to do", "Type anything you want to know, or keep what's there.",
                  p.prompt, lambda: False, "Next"),
-            Step("Pick your AI", "Type your Ollama PC's address and press Find models. If Ollama runs on this PC, "
-                 "keep localhost.", p.ai_box, lambda: bool(p.model.currentText())),
+            Step("Pick your AI", "Using Ollama? Type that PC's address, or keep localhost if it's this one. For an online AI, "
+                 "pick it in the list and paste your key. Then press Find models.", p.ai_box, lambda: bool(p.model.currentText())),
             Step("Read them", "Press this. The finished page opens by itself.", p.read, lambda: p.reading),
         ]
         self.ring = Ring(win)

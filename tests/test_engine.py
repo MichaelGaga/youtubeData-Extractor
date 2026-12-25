@@ -3,7 +3,8 @@ import json
 
 import pytest
 
-from extractor import engine
+from extractor import ai as ais, engine
+from extractor.ai import Ai
 from extractor.namematch import match
 
 DAYS = dt.date(2026, 3, 15), dt.date(2026, 3, 22)
@@ -34,7 +35,7 @@ def test_notes_are_checked_against_what_was_said(ai):
             n.append(note("Lerone Murphy", "pick", "to win", "+250", "0.5u", "i like lorone murphy small at plus two", 3990))
         return json.dumps({"notes": n})
     ai(answer)
-    page, counts = engine.run(engine.list_videos("@test", *DAYS), *DAYS, "localhost", "m")
+    page, counts = engine.run(engine.list_videos("@test", *DAYS), *DAYS, Ai(model="m"))
     text = page.read_text(encoding="utf-8")
     assert counts["videos"] == 2 and counts["captions"] == 1
     for wanted in ("Movsar Evloev", "Watch at 0:20", "Watch at 10:00", "Watch at 1:06:40",
@@ -53,14 +54,14 @@ def test_a_fight_off_the_ufc_card_and_a_model_that_ignores_the_shape(ai, monkeyp
         return "Sure! Here you go." if shaped else "```json\n" + json.dumps({"notes": [
             note("Cedric Doumbe", "what happened", "Knocks Paul out", "", "", "lands the right hand and paul is out cold", 30)]}) + "\n```"
     ai(answer)
-    page, _ = engine.run([{"id": "vid", "title": v.title}], *DAYS, "localhost", "m")
+    page, _ = engine.run([{"id": "vid", "title": v.title}], *DAYS, Ai(model="m"))
     assert "<h3>Jake Paul vs Cedric Doumbe</h3>" in page.read_text(encoding="utf-8")
 
 
 def run_prompt(monkeypatch, v, model="m"):
     monkeypatch.setattr(engine, "read_video", lambda *_: v)
     log = []
-    page, _ = engine.run([{"id": "vid", "title": v.title}], *DAYS, "localhost", model, log=log.append,
+    page, _ = engine.run([{"id": "vid", "title": v.title}], *DAYS, Ai(model=model), log=log.append,
                          prompt="Who does he pick?", notes_too=False)
     return page.read_text(encoding="utf-8"), log
 
@@ -83,7 +84,7 @@ def test_own_prompt_reads_the_whole_video_at_once_and_never_becomes_page_code(ai
 def test_no_sorted_notes_does_not_say_the_video_was_useless(ai, monkeypatch):
     monkeypatch.setattr(engine, "read_video", lambda *_: video())
     ai(lambda _, __, shaped: '{"notes": []}' if shaped else "- Prates to win")
-    page, _ = engine.run([{"id": "vid", "title": "t"}], *DAYS, "localhost", "m", prompt="Who does he pick?")
+    page, _ = engine.run([{"id": "vid", "title": "t"}], *DAYS, Ai(model="m"), prompt="Who does he pick?")
     text = page.read_text(encoding="utf-8")
     assert "Prates to win" in text and "nothing useful" not in text and "no separate notes" in text
 
@@ -111,17 +112,17 @@ def test_finished_answers_are_kept_when_the_ai_stops_answering(ai, monkeypatch):
         return replies.pop()
     ai(answer)
     todo = [{"id": i, "title": i} for i in "ab"]
-    page, _ = engine.run(todo, *DAYS, "localhost", "m", prompt="Who wins?", notes_too=False)
+    page, _ = engine.run(todo, *DAYS, Ai(model="m"), prompt="Who wins?", notes_too=False)
     text = page.read_text(encoding="utf-8")
     assert "Prates wins" in text and "The AI didn&#x27;t answer" in text.replace("n't", "n&#x27;t")
     with pytest.raises(RuntimeError):
-        engine.run(todo, *DAYS, "localhost", "m", prompt="Who wins?", notes_too=False)
+        engine.run(todo, *DAYS, Ai(model="m"), prompt="Who wins?", notes_too=False)
 
 
 def test_an_answer_has_a_length_limit_and_both_kinds_of_time_become_links(ai, monkeypatch):
     asked = ai(lambda *_: "He might retire. 【0】 Or not. [0]")
     page = run_prompt(monkeypatch, video(), "gpt-oss:20b")
-    assert asked[0]["options"]["num_predict"] == engine.ANSWER_ROOM
+    assert asked[0]["options"]["num_predict"] == ais.ANSWER_ROOM
     assert "【" not in str(page) and engine.answer_html("a 【0】 b [0]", video()).count("<a href") == 2
 
 
@@ -140,7 +141,7 @@ def test_no_answer_twice_is_said_out_loud(ai, monkeypatch):
 
 def test_a_video_too_long_for_the_model_says_so_and_is_not_cut(ai, monkeypatch):
     asked = ai(lambda *_: "- hi")
-    monkeypatch.setattr(engine, "model_limit", lambda *_: 20000)
+    monkeypatch.setattr(ais, "model_limit", lambda *_: 20000)
     text, _ = run_prompt(monkeypatch, video(text=[(0.0, "blah " * 20000)]))
     assert not asked and "too long for m to read whole" in text
 
@@ -149,7 +150,7 @@ def test_only_gpt_oss_is_told_how_much_to_think(ai, monkeypatch):
     asked = ai(lambda *_: '{"notes": []}')
     run_prompt(monkeypatch, video(), "gpt-oss:20b")
     run_prompt(monkeypatch, video(), "gemma3")
-    engine.ask("localhost", "gpt-oss:20b", video(), engine.event_for(video(), []))
+    engine.ask(Ai(model="gpt-oss:20b"), video(), engine.event_for(video(), []))
     assert asked[0]["think"] == "medium" and "think" not in asked[1]     # low gets facts wrong
     assert asked[2]["think"] == "medium"         # low thinking makes up the quotes
 
@@ -159,7 +160,7 @@ def test_only_gpt_oss_is_told_how_much_to_think(ai, monkeypatch):
      "with bullet points and timestamps.Fighters\n* Jake Paul", "Fighters\n* Jake Paul"),
     ("- Paul said we need to talk. Let's write that down.", "- Paul said we need to talk. Let's write that down.")])
 def test_the_ai_talking_to_itself_is_left_out(said, kept):
-    assert engine.tidy_answer(said) == kept
+    assert ais.tidy_answer(said) == kept
 
 
 @pytest.mark.parametrize("title,fight", [

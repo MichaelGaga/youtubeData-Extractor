@@ -9,7 +9,7 @@ from PySide6.QtCore import QDate, Qt, QUrl
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from extractor import config, engine, paths
+from extractor import ai as ais, config, engine, paths
 from extractor.ui import theme
 from extractor.ui.main_window import MainWindow
 from extractor.ui.sections import lay_out
@@ -170,6 +170,28 @@ def test_says_what_is_missing(qt, win):
     assert [t[0] for t in win.told] == ["Channels", "Videos"]
 
 
+def test_switching_ai_keeps_each_key_and_model(qt, win, monkeypatch):
+    monkeypatch.setattr(ais, "online_models", lambda one: ["big", "small"])
+    p = win.pull
+    p.address.setText("my-pc")
+    p.place.setCurrentIndex(p.place.findData("openai"))
+    assert p.address.text() == "" and p.key_row.isVisible() and p.address.echoMode() == p.address.EchoMode.Password
+    p.fill({"a": {"id": "a", "title": "t", "seconds": 1, "live": False, "on": True, "about": ""}})
+    click(p.read)
+    assert "Paste your OpenAI key" in win.told[-1][1]
+    p.address.setText("sk-1")
+    p.find_models()
+    wait(qt, lambda: p.model.count() == 2)
+    assert p.model.currentText() == ""          # never picks a paid model by itself
+    p.model.setCurrentText("small")
+    p.get_key()
+    assert win.opened[-1].host() == "platform.openai.com"
+    p.place.setCurrentIndex(p.place.findData("ollama"))
+    assert p.address.text() == "my-pc" and not p.key_row.isVisible()
+    p.place.setCurrentIndex(p.place.findData("openai"))
+    assert p.chosen() == ais.Ai("openai", "small", key="sk-1") and config.load().place == "openai"
+
+
 def test_ollama_off_says_so(qt, win, monkeypatch):
     def off(*_, **__):
         raise engine.requests.ConnectionError("off")
@@ -185,6 +207,7 @@ def test_nothing_is_cut_off_on_a_small_laptop(qt, win):
     page = paths.results_dir() / "a.html"
     page.write_text("<p>hi</p>", encoding="utf-8")
     pull, r = win.pull, win.results
+    pull.place.setCurrentIndex(pull.place.findData("groq"))      # the one with the most to show
     for show, buttons in ((lambda: win.show_page(0), pull.findChildren(type(pull.find))),
                           (lambda: win.show_page(1), [b for b in r.findChildren(type(pull.find)) if b is not r.back]),
                           (lambda: win.open_page(page), [r.back])):

@@ -6,11 +6,11 @@ import time
 
 from PySide6.QtCore import QDate, QFile, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateEdit, QFrame, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QCompleter, QDateEdit, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
                                QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from .. import APP_NAME, __version__, config, engine, paths
+from .. import APP_NAME, __version__, ai, config, engine, paths
 from .guide import Guide
 from .reader import Reader
 from .update_bar import UpdateBar
@@ -56,7 +56,7 @@ def table(heads, widths) -> QTableWidget:
 
 class Signals(QObject):
     log = Signal(str)
-    models = Signal(object, bool)
+    models = Signal(str, object, bool)      # which AI, its models or what went wrong, quiet
     found = Signal(object, str)
     done = Signal(object, object)
     failed = Signal(str)
@@ -146,19 +146,37 @@ class PullPage(QWidget):
         box = QVBoxLayout(self.ai_box)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(8)
-        box.addWidget(label("AI on your Ollama PC"))
+        box.addWidget(label("Which AI"))
+        self.place = QComboBox()
+        for kind, about in ai.PLACES.items():
+            self.place.addItem(about["name"], kind)
+        self.place.setCurrentIndex(max(0, self.place.findData(s.place)))
+        box.addWidget(self.place)
         row = QHBoxLayout()
-        self.address = QLineEdit(s.address)
-        self.address.setPlaceholderText("Address, like 10.0.0.5 or localhost")
+        self.address = QLineEdit()              # Ollama's address, or the API key for an online AI
         self.address.returnPressed.connect(self.find_models)
         row.addWidget(self.address, 1)
         row.addWidget(button("Find models", self.find_models))
         box.addLayout(row)
+        self.key_row = QWidget()
+        row = QHBoxLayout(self.key_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.hint = label("", "hint")
+        row.addWidget(self.hint, 1)
+        row.addWidget(button("Get a key", self.get_key))
+        box.addWidget(self.key_row)
         self.model = QComboBox()
-        if s.model:
-            self.model.addItem(s.model)
+        self.model.setEditable(True)            # so a long list can be searched by typing
+        self.model.setInsertPolicy(QComboBox.NoInsert)
+        self.model.setMaxVisibleItems(14)
+        self.model.lineEdit().setPlaceholderText("Press Find models, then pick one")
+        self.model.completer().setCompletionMode(QCompleter.PopupCompletion)
+        self.model.completer().setFilterMode(Qt.MatchContains)
         box.addWidget(self.model)
         lay.addWidget(self.ai_box)
+        self.used = s.place                     # the AI whose key and model are on screen
+        self.show_ai()
+        self.place.currentIndexChanged.connect(lambda *_: self.switch_ai())
         lay.addSpacing(8)
         row = QHBoxLayout()
         self.read = button("Read the ticked videos", self.read_videos, "primary")
@@ -248,32 +266,74 @@ class PullPage(QWidget):
         """Saves what's typed, so it is all there next time."""
         s = self.win.settings
         s.links, s.prompt = self.links.toPlainText().strip(), self.prompt.toPlainText().strip()
-        s.notes_too, s.address, s.model = self.notes_too.isChecked(), self.address.text().strip(), self.model.currentText()
+        s.notes_too, s.place = self.notes_too.isChecked(), self.used
+        s.remember(self.chosen())
         s.save()
+
+    # ---- which AI -----------------------------------------------------------------------------
+    def chosen(self) -> ai.Ai:
+        """The AI as it is on screen."""
+        typed, model = self.address.text().strip(), self.model.currentText().strip()
+        return ai.Ai(self.used, model, **({"address": typed} if self.used == "ollama" else {"key": typed}))
+
+    def show_ai(self) -> None:
+        saved = self.win.settings.ai(self.used)
+        self.address.setEchoMode(QLineEdit.Password if saved.online else QLineEdit.Normal)
+        self.address.setPlaceholderText(f"Paste your {saved.name} API key" if saved.online else "Address, like 10.0.0.5 or localhost")
+        self.address.setText(saved.key if saved.online else saved.address)
+        self.key_row.setVisible(saved.online)
+        self.hint.setText(ai.PLACES[self.used].get("hint", ""))
+        self.model.clear()
+        if saved.model:
+            self.model.addItem(saved.model)
+
+    def switch_ai(self) -> None:
+        self.keep()                              # what was typed for the last one
+        self.used = self.place.currentData()
+        self.show_ai()
+        self.keep()
+        if self.address.text():
+            self.find_models(quiet=True)
+
+    def get_key(self) -> None:
+        self.win.open_outside(QUrl(ai.PLACES[self.used]["keys"]))
 
     def dates(self):
         a, b = self.start.date().toPython(), self.end.date().toPython()
         return (a, b) if a <= b else (b, a)
 
     def find_models(self, quiet: bool = False) -> None:
-        address = self.address.text().strip()
+        one = self.chosen()
+        if quiet and one.online and not one.key:
+            return
 
         def work():
             try:
-                self.sig.models.emit(engine.ollama_models(address), quiet)
-            except Exception:  # noqa: BLE001 - off, wrong address, not open to the network
-                self.sig.models.emit(None, quiet)
+                found = ai.models(one)
+            except Exception as ex:  # noqa: BLE001 - off, wrong address or key, no internet
+                found = str(ex) if isinstance(ex, (ai.AiGone, ai.NoAnswer)) else None
+            self.sig.models.emit(one.place, found, quiet)
         threading.Thread(target=work, daemon=True).start()
 
-    def on_models(self, names, quiet: bool) -> None:
-        if names:
+    def on_models(self, place: str, names, quiet: bool) -> None:
+        if place != self.used:                   # another AI was picked meanwhile
+            return
+        if names and not isinstance(names, str):
             now = self.model.currentText()
             self.model.clear()
             self.model.addItems(names)
-            self.model.setCurrentText(now if now in names else names[0])
+            if now in names or place == "ollama":
+                self.model.setCurrentText(now if now in names else names[0])
+            else:                                # some cost far more than others, so the choice is yours
+                self.model.setCurrentIndex(-1)
+                self.say(f"{len(names)} models found. Pick one in the list.")
             if not quiet:
                 self.keep()
-        elif not quiet:
+        elif quiet:
+            return
+        elif place != "ollama":
+            self.win.tell(ai.PLACES[place]["name"], names or "It answered, but listed no models this app can use.")
+        else:
             self.win.tell("Couldn't reach Ollama", "Nothing answered at that address." if names is None else
                           "Ollama answered, but it has no models yet.",
                           "Check that PC is on. In Ollama's settings there, turn on Expose Ollama to the network. "
@@ -313,11 +373,14 @@ class PullPage(QWidget):
     def read_videos(self) -> None:
         items = self.ticked()
         prompt, notes = self.prompt.toPlainText().strip(), self.notes_too.isChecked()
-        address, model = self.address.text().strip(), self.model.currentText()
+        one = self.chosen()
         if not items:
             return self.win.tell("Videos", "Tick at least one video in the list first.")
-        if not model:
-            return self.win.tell("AI", "Turn on your Ollama PC, then press Find models.")
+        if one.online and not one.key:
+            return self.win.tell("AI", f"Paste your {one.name} key first. Get a key opens the page that makes one.")
+        if not one.model:
+            return self.win.tell("AI", "Press Find models, then pick one." if one.online else
+                                 "Turn on your Ollama PC, then press Find models.")
         if not prompt and not notes:
             return self.win.tell("AI", "Type what the AI should do, or tick the box under it.")
         if len(items) > MANY and not self.win.ask(
@@ -331,7 +394,7 @@ class PullPage(QWidget):
 
         def work():
             try:
-                page, counts = engine.run(items, *days, address, model, self.sig.log.emit, lambda: self.stopping, prompt, notes)
+                page, counts = engine.run(items, *days, one, self.sig.log.emit, lambda: self.stopping, prompt, notes)
                 self.sig.done.emit(page, counts)
             except Exception as ex:  # noqa: BLE001 - shown in a pop-up
                 self.sig.failed.emit(str(ex))

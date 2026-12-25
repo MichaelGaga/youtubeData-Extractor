@@ -18,7 +18,10 @@ The installer isn't signed, so Windows may say it doesn't recognise it: press **
 
 ## You also need
 
-[Ollama](https://ollama.com) with a model pulled, on this PC or another one on your network. If it's on another PC, turn on *Expose Ollama to the network* in its settings.
+An AI to read the transcripts. Pick one of these under **Which AI**:
+
+- **Your own:** [Ollama](https://ollama.com) with a model pulled, on this PC or another one on your network. If it's on another PC, turn on *Expose Ollama to the network* in its settings. Free, and nothing leaves your network.
+- **Online, with your API key:** OpenRouter, Google Gemini, Groq, OpenAI or Claude. **Get a key** opens the page that makes one. The transcript is sent to that service, and it bills your account if the model isn't free. On Windows the key is stored locked to your Windows login.
 
 ## Good to know
 

@@ -46,6 +46,7 @@ QPlainTextEdit:focus, QLineEdit:focus, QComboBox:focus, QDateEdit:focus {{ borde
 QPlainTextEdit, QLineEdit {{ placeholder-text-color: {SOFT}; }}
 QComboBox::drop-down, QDateEdit::drop-down {{ border: 0; width: 28px; }}
 QComboBox::down-arrow, QDateEdit::down-arrow {{ image: url("{down}"); width: 16px; height: 16px; }}
+QComboBox QLineEdit {{ border: 0; padding: 0; min-height: 0; background: transparent; }}
 QComboBox QAbstractItemView {{ background: #ffffff; border: 2px solid {INK}; selection-background-color: #dfe8f8; selection-color: {INK}; }}
 #reader {{ background: #ffffff; border: 1px solid {LINE}; selection-background-color: {BLUE}; selection-color: #ffffff; }}
 #log {{ border: 1px solid {LINE}; font-family: Consolas, monospace; font-size: 13px; }}
