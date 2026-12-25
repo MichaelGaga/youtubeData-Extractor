@@ -124,8 +124,16 @@ def test_a_page_is_laid_out_in_blocks_and_nothing_is_lost(qt, win):
     assert new.count("class=box") == 5 and new.count("class=bar") == 3      # videos, prompt, two answers, notes
     assert new.count("class=name") == 4 and "<p class=label>What was said</p>" in new and "What's next</p><p>a rest" in new
     assert new.count("<table") == new.count("</table>") and new.count("<td") == new.count("</td>")
+    two = lay_out(old, wide=True)
+    assert two.index("The AI's answer") < two.index("Your prompt") < two.index("Sorted by fight")
+    assert two.count("class=box") == 5 and two.count("<table") == two.count("</table>") == 6
     win.open_page(page)
-    shown = win.results.reader.toPlainText()
+    reader = win.results.reader
+    assert reader.wide and reader.horizontalScrollBar().maximum() == 0
+    win.resize(1080, 700)
+    qt.processEvents()
+    assert not reader.wide and reader.horizontalScrollBar().maximum() == 0
+    shown = reader.toPlainText()
     for text in ("A vs B & more", "First line", "second <b>", "Jake", "hit 1:15", "last words", "to win", "hands", "odd one", "a-model"):
         assert text in shown, text
     script = engine.write_transcript(v).read_text(encoding="utf-8")

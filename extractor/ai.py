@@ -167,7 +167,7 @@ def call(ai: Ai, path: str, body: Optional[dict] = None) -> dict:
     if r.status_code < 400 and not wrong:
         return got
     said = (wrong.get("message") if isinstance(wrong, dict) else wrong) or f"error {r.status_code}"
-    said = " ".join(str(said).split())[:300]
+    said = " ".join(str(said).replace("".join(ai.key.split()), "(your key)").split())[:300]     # some repeat it back
     if r.status_code in (401, 403) or "api key" in said.lower():
         raise AiGone(f"{ai.name} didn't accept your key. It said: {said}")
     if r.status_code == 402:

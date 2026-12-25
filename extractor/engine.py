@@ -477,7 +477,7 @@ def write_page(videos: List[Video], notes: List[dict], events: Dict[str, Event],
         how = {"typed": "typed captions", "automatic": "automatic captions",
                "none": "<span class=d>no captions: this one would need listening to</span>"}[v.captions]
         count = sum(1 for n in notes if n["video"].id == v.id)
-        said = (f"{count} note{'' if count == 1 else 's'} below." if count else     # this is only about the sorting step
+        said = (f"{count} note{'' if count == 1 else 's'} sorted by fight." if count else     # this is only about the sorting step
                 "Sorting by fight gave no separate notes for this one.")
         if not sorted_notes:
             said = ""
