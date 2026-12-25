@@ -94,6 +94,30 @@ def test_captions_are_joined_into_sentences_without_losing_a_word():
     assert engine.sentences(v) == "[2] He won.\n[2] But I am not sure why.\n[6] Maybe\n[50] luck"
 
 
+def test_prices_are_not_split_into_two_sentences():
+    v = video()
+    v.lines = [(5.0, "I got him at 1.85 with $2.50 on it. Then"), (9.0, "I stopped.")]
+    assert engine.sentences(v) == "[5] I got him at 1.85 with $2.50 on it.\n[5] Then I stopped."
+
+
+def test_finished_answers_are_kept_when_the_ai_stops_answering(ai, monkeypatch):
+    two = {i: engine.Video(i, i, "Channel", dt.date(2026, 12, 25), 60, False, "automatic", [(0.0, "hello")]) for i in "ab"}
+    monkeypatch.setattr(engine, "read_video", lambda item, *_: two[item["id"]])
+    replies = ["Prates wins"]
+
+    def answer(*_):
+        if not replies:
+            raise engine.requests.ReadTimeout("slow")
+        return replies.pop()
+    ai(answer)
+    todo = [{"id": i, "title": i} for i in "ab"]
+    page, _ = engine.run(todo, *DAYS, "localhost", "m", prompt="Who wins?", notes_too=False)
+    text = page.read_text(encoding="utf-8")
+    assert "Prates wins" in text and "The AI didn&#x27;t answer" in text.replace("n't", "n&#x27;t")
+    with pytest.raises(RuntimeError):
+        engine.run(todo, *DAYS, "localhost", "m", prompt="Who wins?", notes_too=False)
+
+
 def test_an_answer_has_a_length_limit_and_both_kinds_of_time_become_links(ai, monkeypatch):
     asked = ai(lambda *_: "He might retire. 【0】 Or not. [0]")
     page = run_prompt(monkeypatch, video(), "gpt-oss:20b")

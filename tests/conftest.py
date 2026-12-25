@@ -64,6 +64,8 @@ class YouTube:
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("EXTRACTOR_HOME", str(tmp_path / "home"))
+    (tmp_path / "data").mkdir()
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))      # where Linux keeps its bin
     monkeypatch.setattr("pathlib.Path.home", classmethod(lambda cls: tmp_path / "user"))
     monkeypatch.setattr(engine, "_ydl", lambda **_: YouTube())
     monkeypatch.setattr(engine.requests, "get", lambda url, **_: Reply(ESPN if "espn" in url else {"models": [{"name": "a-model"}]}))

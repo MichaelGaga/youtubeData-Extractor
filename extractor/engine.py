@@ -262,6 +262,10 @@ Answer with JSON only, like this: {"notes": [{"fighter": "", "kind": "", "bet": 
 "reason": "", "words": "", "sec": 0}]}"""
 
 
+class AiGone(RuntimeError):
+    """Ollama didn't answer at all: off, or it took too long."""
+
+
 class NoAnswer(ValueError):
     """The AI gave nothing usable. The message says why, in words for the page."""
 
@@ -314,8 +318,8 @@ def chat(address: str, model: str, system: str, user: str, shape: Optional[dict]
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
             r.raise_for_status()
         except requests.RequestException as ex:
-            raise RuntimeError(f"The AI didn't answer ({ex.__class__.__name__}). Is the Ollama PC still on? The transcript "
-                               "is saved, so it won't be pulled again.")
+            raise AiGone(f"The AI didn't answer ({ex.__class__.__name__}). Is the Ollama PC still on? The transcript "
+                         "is saved, so it won't be pulled again.")
         got = r.json()
         text = tidy_answer((got.get("message") or {}).get("content") or "")
         if text and got.get("done_reason") != "length":
@@ -372,7 +376,7 @@ def sentences(v: Video) -> str:
     out: List[Tuple[float, str]] = []
     ended = True
     for s, t in v.lines:
-        for part in re.findall(r"[^.!?]+[.!?]*|[.!?]+", t):
+        for part in re.findall(r"\S.*?(?:[.!?]+(?=\s|$)|$)", t):
             if ended or s - out[-1][0] >= 30:                 # some captions have no full stops at all
                 out.append((s, ""))
             out[-1] = (out[-1][0], f"{out[-1][1]} {part.strip()}")
@@ -631,7 +635,7 @@ def run(items: List[dict], start: dt.date, end: dt.date, address: str, model: st
     except Exception as ex:  # noqa: BLE001
         cards = []
         log(f"  Couldn't get the UFC cards ({ex.__class__.__name__}), so names come from the video titles.")
-    notes, used, trouble, answers = [], {}, {}, {}
+    notes, used, trouble, answers, gone = [], {}, {}, {}, []
     for v in videos:
         if not v.lines:
             continue
@@ -643,9 +647,12 @@ def run(items: List[dict], start: dt.date, end: dt.date, address: str, model: st
             log(f"Your prompt on \"{v.title[:50]}\"")
             try:
                 answers[v.id] = own_prompt(address, model, v, ev, prompt)
-            except NoAnswer as ex:
+            except (NoAnswer, AiGone) as ex:
                 trouble[v.id] = str(ex)
                 log(f"  {ex}")
+                if isinstance(ex, AiGone):
+                    gone.append(ex)
+                    continue
         if not notes_too:
             continue
         used.setdefault(ev.name, ev)
@@ -659,11 +666,18 @@ def run(items: List[dict], start: dt.date, end: dt.date, address: str, model: st
                 log(f"  {len(got)} notes")
                 notes += got
                 break
+            except AiGone as ex:
+                trouble[v.id] = str(ex)
+                log(f"  {ex}")
+                gone.append(ex)
+                break
             except (ValueError, TypeError, AttributeError, KeyError) as ex:
                 if plain_json:
                     trouble[v.id] = str(ex) if isinstance(ex, NoAnswer) else \
                         "The AI's notes for this one couldn't be read. Try another model."
                     log(f"  {trouble[v.id]}")
+    if gone and not notes and not any(answers.values()):      # nothing to show, so say it in a pop-up
+        raise gone[0]
     notes = tidy(notes)
     counts = {"videos": len(videos), "captions": sum(bool(v.lines) for v in videos), "notes": len(notes),
               "to check": sum(bool(n["doubts"]) for n in notes)}
@@ -673,13 +687,17 @@ def run(items: List[dict], start: dt.date, end: dt.date, address: str, model: st
 
 
 # ---- pages made so far ---------------------------------------------------------------------------
-def past_pages() -> List[dict]:
-    """Every finished page that is still there, newest first."""
+def all_pages() -> List[dict]:
+    """Deleted ones too, so a page put back from the Recycle Bin is listed again."""
     try:
-        rows = json.loads((paths.results_dir() / "pages.json").read_text(encoding="utf-8"))
+        return json.loads((paths.results_dir() / "pages.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
-    return [r for r in rows if (paths.results_dir() / r["file"]).exists()]
+
+
+def past_pages() -> List[dict]:
+    """Every finished page that is still there, newest first."""
+    return [r for r in all_pages() if (paths.results_dir() / r["file"]).exists()]
 
 
 def remember(page: Path, videos: List[Video], prompt: str) -> None:
@@ -687,4 +705,4 @@ def remember(page: Path, videos: List[Video], prompt: str) -> None:
     row = {"file": page.name, "made": f"{nice_date(now.date())}, {now:%I:%M %p}".replace(", 0", ", "),
            "channels": ", ".join(dict.fromkeys(v.channel for v in videos)),
            "videos": [v.title for v in videos], "prompt": prompt}
-    (paths.results_dir() / "pages.json").write_text(json.dumps([row] + past_pages(), indent=1), encoding="utf-8")
+    (paths.results_dir() / "pages.json").write_text(json.dumps([row] + all_pages(), indent=1), encoding="utf-8")

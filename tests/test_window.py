@@ -2,6 +2,7 @@
 
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QDate, Qt, QUrl
@@ -106,6 +107,37 @@ def test_pages_open_in_the_app_and_only_youtube_goes_to_the_browser(qt, win):
     page.unlink()
     click(r.open)
     assert win.told[0][0] == "Page not found" and r.table.isVisible() and r.table.rowCount() == 0
+
+
+def test_delete_takes_one_page_and_keeps_the_rest(qt, win, monkeypatch):
+    day = QDate(2026, 3, 19).toPython()
+    v = engine.Video("vid", "Card preview", "Show", day, 60, False, "automatic", [(0.0, "hi")])
+    for n in range(3):
+        page = paths.results_dir() / f"{n}.html"
+        page.write_text(f"page {n}", encoding="utf-8")
+        engine.remember(page, [v], "Sum it up")
+    r = win.results
+    win.show_page(1)
+    r.reload()
+
+    def press(row):
+        click(r.table.cellWidget(row, 4).findChild(type(r.open)))
+        qt.processEvents()
+
+    def left():
+        return [x["file"] for x in r.rows]
+    press(1)
+    press(1)                                    # the second half of a double click
+    assert left() == ["2.html", "0.html"] and not (paths.results_dir() / "1.html").exists()
+    assert r.title.text() == "2 finished pages" and r.table.rowCount() == 2 and not win.told
+    (paths.results_dir() / "1.html").write_text("back from the bin", encoding="utf-8")
+    engine.remember(paths.results_dir() / "2.html", [v], "again")
+    r.reload()
+    assert "1.html" in left()
+    r.deleted_at = 0
+    monkeypatch.setattr("extractor.ui.main_window.QFile", lambda _: SimpleNamespace(moveToTrash=lambda: False))
+    press(0)
+    assert win.told[0][0] == "Couldn't delete it" and (paths.results_dir() / left()[0]).exists()
 
 
 def test_says_what_is_missing(qt, win):

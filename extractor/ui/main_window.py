@@ -2,8 +2,9 @@
 
 import datetime as dt
 import threading
+import time
 
-from PySide6.QtCore import QDate, QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QDate, QFile, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateEdit, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
@@ -352,8 +353,7 @@ class ResultsPage(QWidget):
     def __init__(self, win):
         super().__init__()
         self.setObjectName("page")
-        self.win, self.rows = win, []
-        self.win = win
+        self.win, self.rows, self.deleted_at = win, [], 0.0
         lay = QVBoxLayout(self)
         lay.setContentsMargins(28, 22, 28, 22)
         lay.setSpacing(10)
@@ -368,7 +368,8 @@ class ResultsPage(QWidget):
         row.addWidget(self.open)
         row.addWidget(button("Open the folder", lambda: win.open_outside(QUrl.fromLocalFile(str(paths.results_dir())))))
         lay.addLayout(row)
-        self.table = table(["Made", "Channel", "Videos", "What you asked"], [190, 220, 0, 380])
+        self.table = table(["Made", "Channel", "Videos", "What you asked", ""], [190, 200, 0, 330, 116])
+        self.table.verticalHeader().setDefaultSectionSize(46)
         self.table.cellDoubleClicked.connect(lambda *_: self.open_row())
         lay.addWidget(self.table, 1)
         self.reader = Reader()
@@ -403,6 +404,14 @@ class ResultsPage(QWidget):
                 item = QTableWidgetItem(text)
                 item.setToolTip(text)
                 self.table.setItem(r, c, item)
+            bin_it = button("Delete", lambda name=x["file"]: self.delete(name), "small")
+            bin_it.setToolTip("Moves this page to the Recycle Bin")
+            holder = QWidget()
+            box = QHBoxLayout(holder)
+            box.setContentsMargins(0, 0, 14, 1)
+            box.addStretch(1)
+            box.addWidget(bin_it)
+            self.table.setCellWidget(r, 4, holder)
         if self.rows:
             self.table.selectRow(0)
 
@@ -410,6 +419,21 @@ class ResultsPage(QWidget):
         r = self.table.currentRow()
         if 0 <= r < len(self.rows):
             self.win.open_page(paths.results_dir() / self.rows[r]["file"])
+
+    def delete(self, name: str) -> None:
+        """Puts one page in the Recycle Bin. Its transcripts stay, so YouTube isn't asked for them again."""
+        if time.monotonic() - self.deleted_at < 0.5:      # a double click would take the next page with it
+            return
+        at, down = self.table.currentRow(), self.table.verticalScrollBar().value()
+        page = paths.results_dir() / name
+        gone = QFile(str(page)).moveToTrash() or not page.exists()
+        self.reload()
+        if not gone:
+            return self.win.tell("Couldn't delete it", "Windows wouldn't move that page to the Recycle Bin. "
+                                 "It may be open in another program.")
+        self.deleted_at = time.monotonic()
+        self.table.selectRow(min(at, len(self.rows) - 1))
+        self.table.verticalScrollBar().setValue(down)
 
 
 class MainWindow(QMainWindow):
