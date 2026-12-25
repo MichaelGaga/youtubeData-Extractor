@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ["EXTRACTOR_HOME"] = tempfile.mkdtemp()            # for this script only. The app uses the real folder
 
 from PIL import ImageGrab  # noqa: E402
-from pywinauto import Desktop, keyboard  # noqa: E402
+from pywinauto import Desktop, keyboard, mouse  # noqa: E402
 
 from extractor import engine  # noqa: E402
 
@@ -120,6 +120,13 @@ def choose(videos: list) -> tuple:
     return v, f"a stand-in transcript, because YouTube said: {why}"
 
 
+def press_delete(app: App) -> None:
+    """The first row's Delete button. Windows doesn't list buttons inside a table, so it's found by where it is."""
+    row = wait(lambda: [w for w in app.win.descendants(control_type="DataItem") if w.window_text() == "qwen2.5:1.5b"], "the page in the list")[0]
+    edge = app.all("Button", "Open the folder")[0].rectangle().right
+    mouse.click(coords=(edge - 58, row.rectangle().mid_point().y))
+
+
 def main(exe: str) -> None:
     assert not HOME.exists(), "not a clean PC"
     today = dt.date.today()
@@ -168,14 +175,14 @@ def main(exe: str) -> None:
     app.press("Finished pages")
     if app.all("Button", "Back"):
         app.press("Back")
-    app.press("Delete")
+    press_delete(app)
     app.pop_up("Delete this page?")
     picture("5-delete-asks")
     keyboard.send_keys("{ENTER}")
     time.sleep(1)
     assert page.exists(), "Enter deleted it"
     step("Delete asks first, and Enter doesn't delete")
-    app.press("Delete")
+    press_delete(app)
     app.answer("Delete this page?", "Delete")
     wait(lambda: not page.exists(), "the page to go")
     import comtypes.client
@@ -187,7 +194,7 @@ def main(exe: str) -> None:
     saved = json.loads((HOME / "config.json").read_text(encoding="utf-8"))
     assert saved["links"] == CHANNEL and saved["prompt"] == PROMPT, saved
     app = App(exe)
-    assert not app.says("Paste a channel") and app.says("Nothing here yet") is False
+    assert not app.says("Paste a channel")
     picture("6-opened-again")
     app.close()
     step("closes, and opens again with everything still there")

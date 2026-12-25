@@ -69,7 +69,7 @@ def turned_away(heard: List[str]) -> str:
     """Why YouTube gave neither video nor captions."""
     why = next((h for h in reversed(heard) if "sign in" in h.lower()), heard[-1] if heard else "YouTube gave nothing for this video")
     if "not a bot" in why:
-        return "YouTube is turning this PC away for now, because it asked for a lot. Try again in a few hours."
+        return "YouTube is turning this PC away for now. Pull fewer videos at a time, and try again in a few hours."
     return clean(re.sub(r"^\[\w+\] [\w-]+: ", "", why))
 
 
