@@ -77,6 +77,8 @@ def ai(monkeypatch):
         asked = []
 
         def post(url, json=None, **_):
+            if url.endswith("/api/show"):
+                return Reply({"model_info": {"m.context_length": 131072}})
             asked.append(json)
             return Reply({"message": {"content": answer(json["messages"][0]["content"], json["messages"][1]["content"],
                                                         "format" in json)}})

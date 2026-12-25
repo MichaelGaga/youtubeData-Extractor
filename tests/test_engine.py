@@ -57,21 +57,64 @@ def test_a_fight_off_the_ufc_card_and_a_model_that_ignores_the_shape(ai, monkeyp
     assert "<h3>Jake Paul vs Cedric Doumbe</h3>" in page.read_text(encoding="utf-8")
 
 
-def test_own_prompt_joins_the_pieces_and_never_becomes_page_code(ai, monkeypatch):
-    v = video(text=[(float(x), f"line {x}") for x in range(0, 3000, 10)], length=3000)
+def run_prompt(monkeypatch, v, model="m"):
     monkeypatch.setattr(engine, "read_video", lambda *_: v)
+    log = []
+    page, _ = engine.run([{"id": "vid", "title": v.title}], *DAYS, "localhost", model, log=log.append,
+                         prompt="Who does he pick?", notes_too=False)
+    return page.read_text(encoding="utf-8"), log
 
-    def answer(system, _, shaped):
+
+def test_own_prompt_reads_the_whole_video_at_once_and_never_becomes_page_code(ai, monkeypatch):
+    v = video(text=[(float(x), f"line {x} " + "blah " * 20) for x in range(0, 9000, 10)], length=9000)
+
+    def answer(system, said, shaped):
         assert not shaped and "Who does he pick?" in system
-        if system.startswith("Below are"):
-            return "<think>hm</think>## Picks\n- **Prates** to win [75]\n- late [99999]\n<script>x</script>"
-        return "- part [10]"
+        assert "[0] line 0 " in said and "[8990] line 8990 " in said
+        return "<think>hm</think>## Picks\n- **Prates** to win [75]\n- late [99999]\n- early [0–13]\n<script>x</script>"
     asked = ai(answer)
-    page, _ = engine.run([{"id": "vid", "title": v.title}], *DAYS, "localhost", "m", prompt="Who does he pick?", notes_too=False)
-    text = page.read_text(encoding="utf-8")
-    assert len(asked) > 5
-    assert "<h4>Picks</h4>" in text and "&t=75s'>1:15</a>" in text and "&lt;script&gt;" in text
+    text, _ = run_prompt(monkeypatch, v)
+    assert len(asked) == 1
+    assert asked[0]["options"]["num_ctx"] > len(asked[0]["messages"][1]["content"]) / 3.5 + 4000
+    assert "<h4>Picks</h4>" in text and "&t=75s'>1:15</a>" in text and "&t=13s'>0:13</a>" in text and "&lt;script&gt;" in text
     assert "99999" not in text and "hm</think>" not in text
+
+
+def test_an_empty_answer_is_asked_again(ai, monkeypatch):
+    replies = ["", "- Prates [0]"]
+    asked = ai(lambda *_: replies.pop(0))
+    text, _ = run_prompt(monkeypatch, video())
+    assert len(asked) == 2 and "<li>Prates" in text and "empty answer" not in text
+
+
+def test_no_answer_twice_is_said_out_loud(ai, monkeypatch):
+    ai(lambda *_: "")
+    text, log = run_prompt(monkeypatch, video())
+    assert "The AI gave an empty answer" in text and any("empty answer" in line for line in log)
+
+
+def test_a_video_too_long_for_the_model_says_so_and_is_not_cut(ai, monkeypatch):
+    asked = ai(lambda *_: "- hi")
+    monkeypatch.setattr(engine, "model_limit", lambda *_: 20000)
+    text, _ = run_prompt(monkeypatch, video(text=[(0.0, "blah " * 20000)]))
+    assert not asked and "too long for m to read whole" in text
+
+
+def test_only_gpt_oss_is_told_how_much_to_think(ai, monkeypatch):
+    asked = ai(lambda *_: '{"notes": []}')
+    run_prompt(monkeypatch, video(), "gpt-oss:20b")
+    run_prompt(monkeypatch, video(), "gemma3")
+    engine.ask("localhost", "gpt-oss:20b", video(), engine.event_for(video(), []))
+    assert asked[0]["think"] == "low" and "think" not in asked[1]
+    assert asked[2]["think"] == "medium"         # low thinking makes up the quotes
+
+
+@pytest.mark.parametrize("said,kept", [
+    ("The assistant's last message is nonsense. We need to produce a correct answer. Let's produce a concise summary "
+     "with bullet points and timestamps.Fighters\n* Jake Paul", "Fighters\n* Jake Paul"),
+    ("- Paul said we need to talk. Let's write that down.", "- Paul said we need to talk. Let's write that down.")])
+def test_the_ai_talking_to_itself_is_left_out(said, kept):
+    assert engine.tidy_answer(said) == kept
 
 
 @pytest.mark.parametrize("title,fight", [
