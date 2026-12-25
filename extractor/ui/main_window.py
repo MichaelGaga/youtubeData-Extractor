@@ -2,7 +2,6 @@
 
 import datetime as dt
 import threading
-import time
 
 from PySide6.QtCore import QDate, QFile, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
@@ -416,7 +415,7 @@ class ResultsPage(QWidget):
     def __init__(self, win):
         super().__init__()
         self.setObjectName("page")
-        self.win, self.rows, self.deleted_at = win, [], 0.0
+        self.win, self.rows = win, []
         lay = QVBoxLayout(self)
         lay.setContentsMargins(28, 22, 28, 22)
         lay.setSpacing(10)
@@ -468,7 +467,7 @@ class ResultsPage(QWidget):
                 item = QTableWidgetItem(text)
                 item.setToolTip(text)
                 self.table.setItem(r, c, item)
-            bin_it = button("Delete", lambda name=x["file"]: self.delete(name), "small")
+            bin_it = button("Delete", lambda n=r: self.delete(n), "small")
             bin_it.setToolTip("Moves this page to the Recycle Bin")
             holder = QWidget()
             box = QHBoxLayout(holder)
@@ -484,18 +483,20 @@ class ResultsPage(QWidget):
         if 0 <= r < len(self.rows):
             self.win.open_page(paths.results_dir() / self.rows[r]["file"])
 
-    def delete(self, name: str) -> None:
-        """Puts one page in the Recycle Bin. Its transcripts stay, so YouTube isn't asked for them again."""
-        if time.monotonic() - self.deleted_at < 0.5:      # a double click would take the next page with it
+    def delete(self, at: int) -> None:
+        """Asks, then puts one page in the Recycle Bin. Its transcripts stay, so YouTube isn't asked for them again."""
+        self.table.selectRow(at)            # shows which one behind the question
+        x, down = self.rows[at], self.table.verticalScrollBar().value()
+        more = f"\nand {len(x['videos']) - 3} more" if len(x["videos"]) > 3 else ""
+        if not self.win.ask("Delete this page?", f"Delete this page?\n\nMade {x['made']}\n" + "\n".join(x["videos"][:3]) + more
+                            + "\n\nIt goes to the Recycle Bin, so you can get it back.", "Delete", careful=True):
             return
-        at, down = self.table.currentRow(), self.table.verticalScrollBar().value()
-        page = paths.results_dir() / name
+        page = paths.results_dir() / x["file"]
         gone = QFile(str(page)).moveToTrash() or not page.exists()
         self.reload()
         if not gone:
             return self.win.tell("Couldn't delete it", "Windows wouldn't move that page to the Recycle Bin. "
                                  "It may be open in another program.")
-        self.deleted_at = time.monotonic()
         self.table.selectRow(min(at, len(self.rows) - 1))
         self.table.verticalScrollBar().setValue(down)
 
@@ -576,10 +577,13 @@ class MainWindow(QMainWindow):
         m.setInformativeText(more)
         m.exec()
 
-    def ask(self, title: str, text: str, yes: str) -> bool:
+    def ask(self, title: str, text: str, yes: str, careful: bool = False) -> bool:
+        """Careful means pressing Enter goes back."""
         m = QMessageBox(QMessageBox.Question, title, text, QMessageBox.NoButton, self)
         go = m.addButton(yes, QMessageBox.AcceptRole)
-        m.addButton("Go back", QMessageBox.RejectRole)
+        back = m.addButton("Go back", QMessageBox.RejectRole)
+        m.setDefaultButton(back if careful else go)
+        m.setTextFormat(Qt.PlainText)       # a video's title can hold anything
         m.exec()
         return m.clickedButton() is go
 

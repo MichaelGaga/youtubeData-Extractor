@@ -5,9 +5,9 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QDate, Qt, QUrl
+from PySide6.QtCore import QDate, Qt, QTimer, QUrl
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from extractor import ai as ais, config, engine, paths
 from extractor.ui import theme
@@ -152,21 +152,29 @@ def test_delete_takes_one_page_and_keeps_the_rest(qt, win, monkeypatch):
     r.reload()
     assert r.table.item(0, 4).text() == "Not recorded"      # older pages never saved it
 
-    def press(row):
+    asked = []
+
+    def press(row, answer="Delete"):
+        def reply():
+            m = QApplication.activeModalWidget()
+            assert isinstance(m, QMessageBox) and m.defaultButton().text() == "Go back"
+            asked.append(m.text())
+            click(next(b for b in m.buttons() if b.text() == answer))
+        QTimer.singleShot(0, reply)
         click(r.table.cellWidget(row, 5).findChild(type(r.open)))
         qt.processEvents()
 
     def left():
         return [x["file"] for x in r.rows]
+    press(1, "Go back")
+    assert left() == ["2.html", "1.html", "0.html"] and "Card preview" in asked[0] and "Recycle Bin" in asked[0]
     press(1)
-    press(1)                                    # the second half of a double click
     assert left() == ["2.html", "0.html"] and not (paths.results_dir() / "1.html").exists()
     assert r.title.text() == "2 finished pages" and r.table.rowCount() == 2 and not win.told
     (paths.results_dir() / "1.html").write_text("back from the bin", encoding="utf-8")
     engine.remember(paths.results_dir() / "2.html", [v], "again")
     r.reload()
     assert "1.html" in left()
-    r.deleted_at = 0
     monkeypatch.setattr("extractor.ui.main_window.QFile", lambda _: SimpleNamespace(moveToTrash=lambda: False))
     press(0)
     assert win.told[0][0] == "Couldn't delete it" and (paths.results_dir() / left()[0]).exists()
