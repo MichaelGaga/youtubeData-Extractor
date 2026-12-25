@@ -45,6 +45,7 @@ QPlainTextEdit, QLineEdit {{ placeholder-text-color: {SOFT}; }}
 QComboBox::drop-down, QDateEdit::drop-down {{ border: 0; width: 28px; }}
 QComboBox::down-arrow, QDateEdit::down-arrow {{ image: url("{down}"); width: 16px; height: 16px; }}
 QComboBox QAbstractItemView {{ background: #ffffff; border: 2px solid {INK}; selection-background-color: #dfe8f8; selection-color: {INK}; }}
+#reader {{ background: #ffffff; border: 1px solid {LINE}; selection-background-color: {BLUE}; selection-color: #ffffff; }}
 #log {{ border: 1px solid {LINE}; font-family: Consolas, monospace; font-size: 13px; }}
 QTableWidget {{ background: #ffffff; border: 1px solid {LINE}; gridline-color: transparent; outline: 0; }}
 QTableWidget::item {{ border-bottom: 1px solid #e6e8ec; padding: 0 8px; }}

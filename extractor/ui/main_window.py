@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateEdi
 
 from .. import APP_NAME, __version__, config, engine, paths
 from .guide import Guide
+from .reader import Reader
 from .update_bar import UpdateBar
 
 MANY = 10          # asks first above this many videos in one go
@@ -337,7 +338,7 @@ class PullPage(QWidget):
 
     def on_done(self, page, counts) -> None:
         self.set_busy(False)
-        self.say(f"Done. Read {counts['captions']} of {counts['videos']} videos. The page is open in your browser.")
+        self.say(f"Done. Read {counts['captions']} of {counts['videos']} videos. The page is under Finished pages.")
         self.win.results.reload()
         self.win.open_page(page)
 
@@ -352,22 +353,44 @@ class ResultsPage(QWidget):
         super().__init__()
         self.setObjectName("page")
         self.win, self.rows = win, []
+        self.win = win
         lay = QVBoxLayout(self)
         lay.setContentsMargins(28, 22, 28, 22)
         lay.setSpacing(10)
         row = QHBoxLayout()
         row.setSpacing(8)
+        self.back = button("Back", self.go_back)
+        row.addWidget(self.back)
         self.title = label("")
         row.addWidget(self.title)
         row.addStretch(1)
         self.open = button("Open the page", self.open_row, "primary")
         row.addWidget(self.open)
-        row.addWidget(button("Open the folder", lambda: win.open_page(paths.results_dir())))
+        row.addWidget(button("Open the folder", lambda: win.open_outside(QUrl.fromLocalFile(str(paths.results_dir())))))
         lay.addLayout(row)
         self.table = table(["Made", "Channel", "Videos", "What you asked"], [190, 220, 0, 380])
         self.table.cellDoubleClicked.connect(lambda *_: self.open_row())
         lay.addWidget(self.table, 1)
+        self.reader = Reader()
+        self.reader.outside.connect(lambda url: win.open_outside(url))
+        self.reader.moved.connect(self.refresh)
+        lay.addWidget(self.reader, 1)
         self.reload()
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Either the list or the page being read."""
+        reading = bool(self.reader.trail)
+        self.reader.setVisible(reading)
+        self.back.setVisible(reading)
+        self.table.setVisible(not reading)
+        self.title.setVisible(not reading)
+        self.open.setVisible(not reading)
+
+    def go_back(self) -> None:
+        self.reader.back()
+        if not self.reader.trail:
+            self.table.setFocus()
 
     def reload(self) -> None:
         self.rows = engine.past_pages()
@@ -447,7 +470,18 @@ class MainWindow(QMainWindow):
             b.setChecked(i == n)
 
     def open_page(self, path) -> None:
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        """Shows a finished page in the app."""
+        try:
+            self.results.reader.open(path)
+        except OSError:
+            self.results.reload()
+            self.tell("Page not found", "That page can't be opened. It may have been moved or deleted.")
+            return
+        self.show_page(1)
+
+    def open_outside(self, url: QUrl) -> None:
+        """Folders in Explorer, YouTube in the browser."""
+        QDesktopServices.openUrl(url)
 
     def tell(self, title: str, text: str, more: str = "") -> None:
         m = QMessageBox(QMessageBox.Information, title, text, QMessageBox.Ok, self)

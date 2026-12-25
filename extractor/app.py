@@ -33,13 +33,15 @@ def selftest() -> int:
             assert y.get_info_extractor("Youtube"), "no YouTube reader"
         assert match("Brando Parachich", ["Brando Peričić", "Louie Sutherland"]).fighter == "Brando Peričić"
         v = engine.Video("x", "A vs B", "Channel", dt.date(2026, 12, 25), 60, False, "automatic", [(0.0, "hello there")])
-        assert engine.write_page([v], [], {}, v.day, v.day, {}, "Sum it up", {"x": "- hello [0]"}, False).exists()
+        page = engine.write_page([v], [], {}, v.day, v.day, {}, "Sum it up", {"x": "- hello [0]"}, False)
         app = QApplication(sys.argv)
         theme.apply(app)
         win = MainWindow()
         win.resize(1536, 793)
         win.show()
+        win.open_page(page)
         app.processEvents()
+        assert "hello" in win.results.reader.toPlainText(), "the page didn't show"
         assert paths.resource("icon.png").exists() and paths.resource("fonts/Inter-Regular.otf").exists(), "files missing"
         result, code = f"SELFTEST OK (yt-dlp {yt_dlp.version.__version__})", 0
     except Exception:  # noqa: BLE001

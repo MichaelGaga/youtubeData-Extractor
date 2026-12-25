@@ -4,7 +4,7 @@ import json
 import time
 
 import pytest
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, Qt, QUrl
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -24,7 +24,7 @@ def qt():
 def win(qt, monkeypatch):
     w = MainWindow()
     w.opened, w.told = [], []
-    w.open_page = w.opened.append
+    w.open_outside = w.opened.append
     w.tell = lambda *a: w.told.append(a)
     w.resize(1536, 793)
     w.show()
@@ -72,11 +72,40 @@ def test_pull_videos_from_start_to_finish(qt, win, ai):
     win.guide.refresh()
     assert win.guide.title.text() == "Read them"
     click(p.read)
-    wait(qt, lambda: win.opened and not p.busy)
-    assert "He picks Evloev" in win.opened[0].read_text(encoding="utf-8")
+    reader = win.results.reader
+    wait(qt, lambda: reader.trail and not p.busy)
+    assert "He picks Evloev" in reader.toPlainText() and reader.isVisible() and not win.opened
     assert win.results.table.rowCount() == 1 and not win.told
     saved = config.load()
     assert saved.links.endswith("@test") and saved.model == "a-model"
+
+
+def test_pages_open_in_the_app_and_only_youtube_goes_to_the_browser(qt, win):
+    day = QDate(2026, 3, 19).toPython()
+    v = engine.Video("vid", "Card preview", "Show", day, 9000, False, "automatic",
+                     [(float(s), f"line {s}") for s in range(0, 9000, 10)])
+    page = engine.write_page([v], [], {}, day, day, {}, "Sum it up", {"vid": "- pick [75]\n" * 80}, False)
+    engine.remember(page, [v], "Sum it up")
+    r = win.results
+    r.reload()
+    win.show_page(1)
+    click(r.open)
+    assert r.reader.isVisible() and not r.table.isVisible() and "pick 1:15" in r.reader.toPlainText()
+    bar = r.reader.verticalScrollBar()
+    bar.setValue(200)
+    r.reader.follow(QUrl("transcripts/vid.html"))
+    assert "line 8990" in r.reader.toPlainText() and bar.value() == 0
+    r.reader.follow(QUrl("https://www.youtube.com/watch?v=vid&t=75s"))
+    for bad in ("https://example.com", "file:///C:/Windows/win.ini", "../../config.json", "transcripts/none.html"):
+        r.reader.follow(QUrl(bad))
+    assert [u.host() for u in win.opened] == ["www.youtube.com"] and len(r.reader.trail) == 2
+    click(r.back)
+    assert "pick 1:15" in r.reader.toPlainText() and bar.value() == 200
+    click(r.back)
+    assert r.table.isVisible() and not r.reader.isVisible() and not r.back.isVisible()
+    page.unlink()
+    click(r.open)
+    assert win.told[0][0] == "Page not found" and r.table.isVisible() and r.table.rowCount() == 0
 
 
 def test_says_what_is_missing(qt, win):
@@ -97,10 +126,15 @@ def test_ollama_off_says_so(qt, win, monkeypatch):
 def test_nothing_is_cut_off_on_a_small_laptop(qt, win):
     win.resize(1366, 700)
     qt.processEvents()
-    for i, page in enumerate((win.pull, win.results)):
-        win.show_page(i)
+    page = paths.results_dir() / "a.html"
+    page.write_text("<p>hi</p>", encoding="utf-8")
+    pull, r = win.pull, win.results
+    for show, buttons in ((lambda: win.show_page(0), pull.findChildren(type(pull.find))),
+                          (lambda: win.show_page(1), [b for b in r.findChildren(type(pull.find)) if b is not r.back]),
+                          (lambda: win.open_page(page), [r.back])):
+        show()
         qt.processEvents()
-        for b in page.findChildren(type(win.pull.find)):
+        for b in buttons:
             spot = b.mapTo(win, b.rect().bottomRight())
             assert b.isVisible() and spot.x() < win.width() and spot.y() < win.height(), b.text()
             assert b.width() >= b.sizeHint().width(), b.text()
