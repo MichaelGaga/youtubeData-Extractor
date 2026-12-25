@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication
 from extractor import config, engine, paths
 from extractor.ui import theme
 from extractor.ui.main_window import MainWindow
+from extractor.ui.sections import lay_out
 
 
 @pytest.fixture(scope="session")
@@ -108,6 +109,27 @@ def test_pages_open_in_the_app_and_only_youtube_goes_to_the_browser(qt, win):
     page.unlink()
     click(r.open)
     assert win.told[0][0] == "Page not found" and r.table.isVisible() and r.table.rowCount() == 0
+
+
+def test_a_page_is_laid_out_in_blocks_and_nothing_is_lost(qt, win):
+    day = QDate(2026, 3, 19).toPython()
+    v = engine.Video("vid", "A vs B & more", "Show", day, 9000, False, "automatic", [(0.0, "hi")])
+    n = {"video": v, "event": "A vs B", "fight": ("A", "B"), "fighter": "A", "kind": "pick", "bet": "to win", "odds": "",
+         "stake": "", "who": "", "reason": "hands", "sec": 75, "doubts": ["odd one"]}
+    said = "### Jake\n**What was said:**\n- hit [75]\n**What's next:** a rest\n### Also\nlast words"
+    page = engine.write_page([v, v], [n], {"e": engine.Event("A vs B", day, [("A", "B")])}, day, day, {},
+                             "First line\n**second** <b>", {"vid": said}, True, "a-model")
+    old = page.read_text(encoding="utf-8")
+    new = lay_out(old)
+    assert new.count("class=box") == 5 and new.count("class=bar") == 3      # videos, prompt, two answers, notes
+    assert new.count("class=name") == 4 and "<p class=label>What was said</p>" in new and "What's next</p><p>a rest" in new
+    assert new.count("<table") == new.count("</table>") and new.count("<td") == new.count("</td>")
+    win.open_page(page)
+    shown = win.results.reader.toPlainText()
+    for text in ("A vs B & more", "First line", "second <b>", "Jake", "hit 1:15", "last words", "to win", "hands", "odd one", "a-model"):
+        assert text in shown, text
+    script = engine.write_transcript(v).read_text(encoding="utf-8")
+    assert lay_out(script) == script
 
 
 def test_delete_takes_one_page_and_keeps_the_rest(qt, win, monkeypatch):

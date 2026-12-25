@@ -576,7 +576,7 @@ def write_page(videos: List[Video], notes: List[dict], events: Dict[str, Event],
                     f"{sum(len(t.split()) for _, t in v.lines):,} words</small><br>{said}</div>")
     body.append("</div>")
     if prompt:
-        body.append(f"<h2>Your prompt</h2><p>{e(prompt)}</p>")
+        body.append(f"<h2>Your prompt</h2><p>{e(prompt).replace(chr(10), "<br>")}</p>")
         for v in videos:
             if v.lines:
                 got = (answers or {}).get(v.id, "")
