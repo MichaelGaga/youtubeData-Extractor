@@ -551,9 +551,10 @@ def write_transcript(v: Video) -> Path:
 
 
 def write_page(videos: List[Video], notes: List[dict], events: Dict[str, Event], start, end, trouble: Dict[str, str],
-               prompt: str = "", answers: Optional[Dict[str, str]] = None, sorted_notes: bool = True) -> Path:
+               prompt: str = "", answers: Optional[Dict[str, str]] = None, sorted_notes: bool = True, model: str = "") -> Path:
     e = html.escape
-    body = [f"<h1>YouTube Data Extractor</h1><small>{nice_date(start)} to {nice_date(end)}</small>",
+    by = f"<p><span class=k>{e(model)}</span></p>" if model else ""
+    body = [f"<h1>YouTube Data Extractor</h1><small>{nice_date(start)} to {nice_date(end)}</small>{by}",
             "<h2>Videos</h2><div class=f>"]
     for v in videos:
         how = {"typed": "typed captions", "automatic": "automatic captions",
@@ -681,8 +682,8 @@ def run(items: List[dict], start: dt.date, end: dt.date, address: str, model: st
     notes = tidy(notes)
     counts = {"videos": len(videos), "captions": sum(bool(v.lines) for v in videos), "notes": len(notes),
               "to check": sum(bool(n["doubts"]) for n in notes)}
-    page = write_page(videos, notes, used, start, end, trouble, prompt, answers, notes_too)
-    remember(page, videos, prompt)
+    page = write_page(videos, notes, used, start, end, trouble, prompt, answers, notes_too, model)
+    remember(page, videos, prompt, model)
     return page, counts
 
 
@@ -700,9 +701,9 @@ def past_pages() -> List[dict]:
     return [r for r in all_pages() if (paths.results_dir() / r["file"]).exists()]
 
 
-def remember(page: Path, videos: List[Video], prompt: str) -> None:
+def remember(page: Path, videos: List[Video], prompt: str, model: str = "") -> None:
     now = dt.datetime.now()
     row = {"file": page.name, "made": f"{nice_date(now.date())}, {now:%I:%M %p}".replace(", 0", ", "),
            "channels": ", ".join(dict.fromkeys(v.channel for v in videos)),
-           "videos": [v.title for v in videos], "prompt": prompt}
+           "videos": [v.title for v in videos], "prompt": prompt, "model": model}
     (paths.results_dir() / "pages.json").write_text(json.dumps([row] + all_pages(), indent=1), encoding="utf-8")

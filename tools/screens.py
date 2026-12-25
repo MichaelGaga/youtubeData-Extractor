@@ -64,9 +64,9 @@ def main(out: Path, to_log: bool) -> None:
     win.pull.set_busy(False)
     for i in range(3):
         video = engine.Video(str(i), TITLES[i][0], "Example fights", today, 60, False, "automatic", [(0.0, "hello")])
-        page = engine.write_page([video], [], {}, today, today, {}, config.FIRST_PROMPT, {}, False)
+        page = engine.write_page([video], [], {}, today, today, {}, config.FIRST_PROMPT, {}, False, "gpt-oss:20b")
         page = page.rename(page.with_name(f"Digest {i}.html"))
-        engine.remember(page, [video], config.FIRST_PROMPT)
+        engine.remember(page, [video], config.FIRST_PROMPT, ("", "gemma3:12b", "gpt-oss:20b")[i])
     win.results.reload()
     win.show_page(1)
     win.update_bar.on_checked(updater.Release("9.0.0", "", 0, "", updater.PAGE), True)

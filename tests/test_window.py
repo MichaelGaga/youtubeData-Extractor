@@ -77,6 +77,7 @@ def test_pull_videos_from_start_to_finish(qt, win, ai):
     wait(qt, lambda: reader.trail and not p.busy)
     assert "He picks Evloev" in reader.toPlainText() and reader.isVisible() and not win.opened
     assert win.results.table.rowCount() == 1 and not win.told
+    assert "a-model" in reader.toPlainText() and win.results.table.item(0, 4).text() == "a-model"
     saved = config.load()
     assert saved.links.endswith("@test") and saved.model == "a-model"
 
@@ -119,9 +120,10 @@ def test_delete_takes_one_page_and_keeps_the_rest(qt, win, monkeypatch):
     r = win.results
     win.show_page(1)
     r.reload()
+    assert r.table.item(0, 4).text() == "Not recorded"      # older pages never saved it
 
     def press(row):
-        click(r.table.cellWidget(row, 4).findChild(type(r.open)))
+        click(r.table.cellWidget(row, 5).findChild(type(r.open)))
         qt.processEvents()
 
     def left():

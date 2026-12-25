@@ -368,7 +368,7 @@ class ResultsPage(QWidget):
         row.addWidget(self.open)
         row.addWidget(button("Open the folder", lambda: win.open_outside(QUrl.fromLocalFile(str(paths.results_dir())))))
         lay.addLayout(row)
-        self.table = table(["Made", "Channel", "Videos", "What you asked", ""], [190, 200, 0, 330, 116])
+        self.table = table(["Made", "Channel", "Videos", "What you asked", "Model", ""], [190, 160, 0, 0, 160, 116])
         self.table.verticalHeader().setDefaultSectionSize(46)
         self.table.cellDoubleClicked.connect(lambda *_: self.open_row())
         lay.addWidget(self.table, 1)
@@ -400,7 +400,8 @@ class ResultsPage(QWidget):
         self.open.setEnabled(bool(self.rows))
         self.table.setRowCount(len(self.rows))
         for r, x in enumerate(self.rows):
-            for c, text in enumerate((x["made"], x["channels"], "; ".join(x["videos"]), x["prompt"].replace("\n", " "))):
+            for c, text in enumerate((x["made"], x["channels"], "; ".join(x["videos"]), x["prompt"].replace("\n", " "),
+                                      x.get("model") or "Not recorded")):      # pages made before 1.0.5
                 item = QTableWidgetItem(text)
                 item.setToolTip(text)
                 self.table.setItem(r, c, item)
@@ -411,7 +412,7 @@ class ResultsPage(QWidget):
             box.setContentsMargins(0, 0, 14, 1)
             box.addStretch(1)
             box.addWidget(bin_it)
-            self.table.setCellWidget(r, 4, holder)
+            self.table.setCellWidget(r, 5, holder)
         if self.rows:
             self.table.selectRow(0)
 
