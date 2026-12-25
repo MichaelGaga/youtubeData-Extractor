@@ -10,30 +10,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from extractor import ai as ais, config, engine, paths
-from extractor.ui import theme
 from extractor.ui.main_window import MainWindow
 from extractor.ui.sections import lay_out
-
-
-@pytest.fixture(scope="session")
-def qt():
-    app = QApplication.instance() or QApplication([])
-    theme.apply(app)
-    return app
-
-
-@pytest.fixture
-def win(qt, monkeypatch):
-    w = MainWindow()
-    w.opened, w.told = [], []
-    w.open_outside = w.opened.append
-    w.tell = lambda *a: w.told.append(a)
-    w.resize(1536, 793)
-    w.show()
-    qt.processEvents()
-    yield w
-    w.guide.finish()
-    w.close()
 
 
 def wait(qt, ready):
@@ -304,3 +282,146 @@ def test_first_open_picks_up_the_test_versions_settings(home):
     s.links = "@new"
     s.save()
     assert config.load().links == "@new" and paths.config_path().exists()
+
+
+def fill(p, n, **more):
+    p.fill({str(i): {"id": str(i), "title": f"Video {i}", "seconds": 60, "live": bool(i % 2), "on": False, "about": "", **more} for i in range(n)})
+
+
+def test_every_check_before_reading(qt, win, monkeypatch):
+    p = win.pull
+    click(p.read)
+    fill(p, 11)
+    p.tick_all(True)
+    assert p.count.text() == "11 of 11 ticked"
+    p.flip(3)
+    p.model.clear()
+    click(p.read)
+    p.place.setCurrentIndex(p.place.findData("gemini"))
+    click(p.read)
+    p.address.setText("a-key")
+    click(p.read)
+    p.model.setCurrentText("some-model")
+    p.prompt.clear()
+    p.notes_too.setChecked(False)
+    click(p.read)
+    assert [t[1].split(".")[0][:28] for t in win.told] == ["Tick at least one video in t", "Turn on your Ollama PC, then", "Paste your Google Gemini key",
+                                                            "Press Find models, then pick", "Type what the AI should do, "]
+    asked = []
+    win.ask = lambda *a: asked.append(a[1]) or False
+    p.tick_all(True)
+    p.prompt.setPlainText("Sum up")
+    click(p.read)
+    assert "11 videos" in asked[0] and not p.busy
+    p.tick_all(False)
+    assert not p.ticked()
+
+
+def test_dates_the_wrong_way_round_still_work(win):
+    p = win.pull
+    p.last(7)
+    assert (p.dates()[1] - p.dates()[0]).days == 7
+    p.start.setDate(QDate(2026, 3, 22))
+    p.end.setDate(QDate(2026, 3, 15))
+    assert [d.day for d in p.dates()] == [15, 22]
+
+
+def test_nothing_found_a_bad_link_and_stop(qt, win, monkeypatch):
+    p = win.pull
+    p.links.setPlainText("@one\n\n@two")
+
+    def broken(link, *_):
+        raise RuntimeError(f"no {link}")
+    monkeypatch.setattr(engine, "list_videos", broken)
+    click(p.find)
+    wait(qt, lambda: not p.busy)
+    assert win.told == [("Nothing found", "no @two")] and "no @one" in p.log.toPlainText()
+
+    def slow(link, *_):
+        while not p.stopping:
+            time.sleep(0.01)
+        return []
+    monkeypatch.setattr(engine, "list_videos", slow)
+    click(p.find)
+    assert not p.find.isEnabled() and p.halt.isEnabled()
+    fill(p, 2)
+    p.flip(0)                                    # no ticking while it works
+    assert not p.ticked()
+    click(p.halt)
+    wait(qt, lambda: not p.busy)
+    assert len(win.told) == 1 and "@two" not in p.log.toPlainText().split("Stopping")[1]      # stopped by you, so no pop-up
+
+
+def test_a_run_that_fails_says_why_and_can_start_again(qt, win, monkeypatch):
+    p = win.pull
+
+    def broken(*_):
+        raise RuntimeError("The AI is off")
+    monkeypatch.setattr(engine, "run", broken)
+    fill(p, 1, on=True)
+    p.model.setEditText("m")
+    click(p.read)
+    wait(qt, lambda: not p.busy)
+    assert win.told == [("It stopped", "The AI is off")] and p.read.isEnabled() and "Stopped: The AI is off" in p.log.toPlainText()
+
+
+def test_looking_for_models_that_arent_there(qt, win, monkeypatch):
+    p = win.pull
+
+    def off(_):
+        raise OSError
+    for found, quiet, said in ((off, True, None), (off, False, "Nothing answered"), (lambda _: [], False, "no models yet")):
+        win.told.clear()
+        monkeypatch.setattr(ais, "models", found)
+        p.find_models(quiet)
+        wait(qt, lambda q=quiet: q or win.told)
+        time.sleep(0.05)
+        qt.processEvents()
+        assert (said in win.told[0][1]) if said else not win.told
+
+
+def test_a_page_deleted_while_reading_another_is_skipped(qt, win):
+    a, b, c = (paths.results_dir() / f"{n}.html" for n in "abc")
+    for f in (a, b, c):
+        f.write_text(f"page {f.stem}", encoding="utf-8")
+        win.open_page(f)
+    b.unlink()
+    reader = win.results.reader
+    reader.back()
+    assert "page a" in reader.toPlainText() and len(reader.trail) == 1
+
+
+def test_pop_ups_show_text_as_it_is_and_esc_never_says_yes(qt, win):
+    seen = []
+
+    def reply():
+        m = QApplication.activeModalWidget()
+        seen.append((m.textFormat(), m.text()))
+        QTest.keyClick(m, Qt.Key_Escape)
+    for act in (lambda: MainWindow.ask(win, "t", "<b>x</b>", "Do it"), lambda: MainWindow.tell(win, "t", "<b>x</b>")):
+        QTimer.singleShot(0, reply)
+        assert not act()
+    assert seen == [(Qt.PlainText, "<b>x</b>")] * 2
+
+
+def test_the_first_open_shows_the_guide_and_later_ones_dont(qt, win, monkeypatch):
+    monkeypatch.setattr("extractor.ui.main_window.QTimer.singleShot", lambda _, do: do())
+    win.begin()
+    assert win.guide.active and win.isMaximized()
+    win.show_page(1)
+    win.guide.refresh()
+    assert not win.guide.bubble.isVisible()      # it waits for its own page
+    win.guide.finish()
+    win.settings = config.load()
+    win.begin()
+    assert not win.guide.active
+
+
+def test_what_you_typed_is_there_after_closing(qt, win):
+    win.pull.links.setPlainText("@show")
+    win.pull.prompt.setPlainText("My prompt")
+    win.pull.notes_too.setChecked(False)
+    win.close()
+    again = MainWindow()
+    assert (again.pull.links.toPlainText(), again.pull.prompt.toPlainText(), again.pull.notes_too.isChecked()) == ("@show", "My prompt", False)
+    again.close()

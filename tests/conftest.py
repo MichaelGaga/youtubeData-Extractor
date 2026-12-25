@@ -9,7 +9,11 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
 from extractor import engine  # noqa: E402
+from extractor.ui import theme  # noqa: E402
+from extractor.ui.main_window import MainWindow  # noqa: E402
 
 ESPN = {"events": [{"name": "UFC Fight Night: Evloev vs. Murphy", "date": "2026-03-21T17:00Z", "competitions": [
     {"competitors": [{"athlete": {"displayName": a}}, {"athlete": {"displayName": b}}]}
@@ -87,3 +91,24 @@ def ai(monkeypatch):
         monkeypatch.setattr(engine.requests, "post", post)
         return asked
     return use
+
+
+@pytest.fixture(scope="session")
+def qt():
+    app = QApplication.instance() or QApplication([])
+    theme.apply(app)
+    return app
+
+
+@pytest.fixture
+def win(qt, monkeypatch):
+    w = MainWindow()
+    w.opened, w.told = [], []
+    w.open_outside = w.opened.append
+    w.tell = lambda *a: w.told.append(a)
+    w.resize(1536, 793)
+    w.show()
+    qt.processEvents()
+    yield w
+    w.guide.finish()
+    w.close()

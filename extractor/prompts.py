@@ -34,7 +34,7 @@ def _add(rows: List[dict], text: str, day: str) -> List[dict]:
 
 
 def _save(rows: List[dict]) -> None:
-    _file().write_text(json.dumps(rows, indent=1), encoding="utf-8")
+    paths.write(_file(), json.dumps(rows, indent=1))
 
 
 def ran(text: str) -> None:

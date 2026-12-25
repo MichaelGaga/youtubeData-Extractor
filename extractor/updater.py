@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -174,11 +175,15 @@ def _unzip(zipped: Path) -> Path:
 def prepare(rel: Release, progress: Callable[[int], None] = lambda pct: None) -> Path:
     """Download the update and write the batch file that finishes it. Returns the batch file."""
     work = Path(tempfile.mkdtemp(prefix=APP.replace(" ", "-") + "-update-"))
-    if is_installed():
-        setup = download(rel, work / "setup.exe", progress)
-        text = installer_script(setup, app_dir(), os.getpid())
-    else:
-        text = zip_script(_unzip(download(rel, work / "app.zip", progress)), app_dir(), os.getpid())
+    try:
+        if is_installed():
+            setup = download(rel, work / "setup.exe", progress)
+            text = installer_script(setup, app_dir(), os.getpid())
+        else:
+            text = zip_script(_unzip(download(rel, work / "app.zip", progress)), app_dir(), os.getpid())
+    except Exception:
+        shutil.rmtree(work, ignore_errors=True)      # half a download is no use to anyone
+        raise
     script = work / "update.cmd"
     script.write_text(text, encoding="utf-8", newline="")
     return script

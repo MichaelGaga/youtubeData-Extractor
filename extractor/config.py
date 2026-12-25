@@ -38,7 +38,7 @@ class Settings:
             self.keys[ai.place] = secret.lock(ai.key)
 
     def save(self) -> None:
-        paths.config_path().write_text(json.dumps(asdict(self), indent=1), encoding="utf-8")
+        paths.write(paths.config_path(), json.dumps(asdict(self), indent=1))
 
 
 def _read(path: Path) -> Settings | None:

@@ -72,7 +72,7 @@ def main(out: Path, to_log: bool) -> None:
         engine.remember(page, [video], config.FIRST_PROMPT, ("", "gemma3:12b", "gpt-oss:20b")[i])
     win.results.reload()
     win.show_page(1)
-    win.update_bar.on_checked(updater.Release("9.0.0", "", 0, "", updater.PAGE), True)
+    win.update_bar.on_checked(updater.Release("9.0.0", "", 0, "", updater.PAGE))
     shot("5-finished-pages-and-update")
     win.close()
     if to_log:

@@ -49,7 +49,7 @@ class Ai:
 
 
 class AiGone(RuntimeError):
-    """Ollama didn't answer at all: off, or it took too long."""
+    """The AI can't be used right now: off, too slow, a wrong key or model."""
 
 
 class NoAnswer(ValueError):
@@ -109,6 +109,13 @@ def tidy_answer(text: str) -> str:
     return text.strip()
 
 
+def ollama_said(r) -> str:
+    try:
+        return str(r.json()["error"])[:300]
+    except (ValueError, TypeError, KeyError):
+        return f"error {r.status_code}"
+
+
 def ask_ollama(address: str, model: str, system: str, user: str, shape: Optional[dict], think: str) -> str:
     """Asks twice if need be: a model that thinks too long can run out of room and answer nothing.
     think is for gpt-oss only: low is quicker, but it makes things up."""
@@ -121,10 +128,12 @@ def ask_ollama(address: str, model: str, system: str, user: str, shape: Optional
                 "options": {"temperature": temperature, "num_ctx": size, "num_predict": ANSWER_ROOM},   # or it can loop for ever
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
             r.raise_for_status()
-        except requests.RequestException as ex:
+            got = r.json()
+        except requests.HTTPError as ex:         # it's on, but it can't: no such model, not enough memory
+            raise AiGone(f"Ollama couldn't run {model}. It said: {ollama_said(ex.response)}")
+        except (requests.RequestException, ValueError) as ex:
             raise AiGone(f"The AI didn't answer ({ex.__class__.__name__}). Is the Ollama PC still on? The transcript "
                          "is saved, so it won't be pulled again.")
-        got = r.json()
         text = tidy_answer((got.get("message") or {}).get("content") or "")
         if text and got.get("done_reason") != "length":
             return text

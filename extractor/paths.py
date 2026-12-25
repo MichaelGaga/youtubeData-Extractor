@@ -23,6 +23,17 @@ def results_dir() -> Path:
     return p
 
 
+def write(path: Path, text: str) -> None:
+    """Saves in one step, so a crash or power cut halfway never leaves a broken file."""
+    half = path.with_name(path.name + ".new")
+    half.write_text(text, encoding="utf-8")
+    try:
+        os.replace(half, path)
+    except PermissionError:                      # another program has the old one open
+        path.write_text(text, encoding="utf-8")
+        half.unlink(missing_ok=True)
+
+
 def base_dir() -> Path:
     return Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
 

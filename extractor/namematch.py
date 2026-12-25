@@ -61,7 +61,7 @@ class Match:
 
 def score(heard: str, fighter: str) -> float:
     h, f = plain(heard).split(), plain(fighter).split()
-    if not h:
+    if not h or not f:
         return 0.0
     if len(h) == 1 and len(h[0]) == len(f) and h[0] == "".join(w[0] for w in f):
         return 1.0                                   # CLD, MVP
