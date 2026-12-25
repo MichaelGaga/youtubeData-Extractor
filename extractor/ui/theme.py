@@ -25,6 +25,7 @@ QPushButton#tab:checked {{ background: {RED}; }}
 QPushButton#light {{ background: #ffffff; color: {INK}; border: 0; }}
 QPushButton#light:hover {{ background: #e6e8ec; }}
 #title {{ font-size: 16px; font-weight: 700; }}
+#rowTitle {{ font-weight: 600; }}
 #hint {{ color: {SOFT}; font-size: 13px; }}
 #side {{ background: #f4f4f2; border-left: 1px solid {LINE}; }}
 QPushButton {{ background: #ffffff; border: 2px solid {INK}; border-radius: 4px; padding: 0 14px; min-height: 36px; font-weight: 600; }}
@@ -56,6 +57,9 @@ QTableWidget::item {{ border-bottom: 1px solid #e6e8ec; padding: 0 8px; }}
 QTableWidget::item:selected {{ background: #dfe8f8; color: {INK}; }}
 QTableWidget::indicator {{ width: 18px; height: 18px; border: 2px solid {INK}; border-radius: 3px; background: #ffffff; }}
 QTableWidget::indicator:checked {{ background: {RED}; border-color: {RED}; image: url("{tick}"); }}
+QListWidget {{ background: #ffffff; border: 1px solid {LINE}; outline: 0; }}
+QListWidget::item {{ border-bottom: 1px solid #e6e8ec; }}
+QListWidget::item:selected {{ background: #dfe8f8; }}
 QHeaderView::section {{ background: #ffffff; border: 0; border-bottom: 2px solid {INK}; padding: 8px; font-weight: 700; }}
 QCheckBox {{ spacing: 8px; background: transparent; }}
 QCheckBox::indicator {{ width: 18px; height: 18px; border: 2px solid {INK}; border-radius: 3px; background: #ffffff; }}

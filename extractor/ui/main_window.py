@@ -5,52 +5,18 @@ import threading
 
 from PySide6.QtCore import QDate, QFile, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QCompleter, QDateEdit, QFrame, QHBoxLayout,
-                               QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
-                               QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QCompleter, QDateEdit, QFrame, QHBoxLayout, QLabel,
+                               QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QStackedWidget,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
 
-from .. import APP_NAME, __version__, ai, config, engine, paths
+from .. import APP_NAME, __version__, ai, config, engine, paths, prompts
 from .guide import Guide
+from .parts import button, label, table
+from .past_prompts import PastPrompts
 from .reader import Reader
 from .update_bar import UpdateBar
 
 MANY = 10          # asks first above this many videos in one go
-
-
-def label(text: str, name: str = "title") -> QLabel:
-    w = QLabel(text)
-    w.setObjectName(name)
-    w.setWordWrap(name == "hint")
-    return w
-
-
-def button(text: str, on_click, name: str = "") -> QPushButton:
-    b = QPushButton(text)
-    b.setObjectName(name)
-    b.setCursor(Qt.PointingHandCursor)
-    b.clicked.connect(lambda *_: on_click())
-    return b
-
-
-def table(heads, widths) -> QTableWidget:
-    t = QTableWidget(0, len(heads))
-    t.setHorizontalHeaderLabels(heads)
-    t.verticalHeader().hide()
-    t.verticalHeader().setDefaultSectionSize(38)
-    t.setShowGrid(False)
-    t.setWordWrap(False)
-    t.setEditTriggers(QAbstractItemView.NoEditTriggers)
-    t.setSelectionBehavior(QAbstractItemView.SelectRows)
-    t.setSelectionMode(QAbstractItemView.SingleSelection)
-    t.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-    h = t.horizontalHeader()
-    h.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-    h.setHighlightSections(False)
-    for i, w in enumerate(widths):
-        h.setSectionResizeMode(i, QHeaderView.Fixed if w else QHeaderView.Stretch)
-        if w:
-            t.setColumnWidth(i, w)
-    return t
 
 
 class Signals(QObject):
@@ -132,7 +98,12 @@ class PullPage(QWidget):
         lay = QVBoxLayout(side)
         lay.setContentsMargins(24, 22, 24, 22)
         lay.setSpacing(8)
-        lay.addWidget(label("What the AI should do with each transcript"))
+        row = QHBoxLayout()
+        row.addWidget(label("What the AI should do"))
+        row.addStretch(1)
+        self.past = button("Past prompts", self.past_prompts)
+        row.addWidget(self.past)
+        lay.addLayout(row)
         self.prompt = QPlainTextEdit(s.prompt)
         self.prompt.setMinimumHeight(110)
         self.prompt.setTabChangesFocus(True)
@@ -196,6 +167,13 @@ class PullPage(QWidget):
         self.log.setMinimumHeight(110)
         lay.addWidget(self.log, 4)
         return side
+
+    def past_prompts(self) -> None:
+        d = PastPrompts(self.win)
+        if d.exec():
+            prompts.hold(self.prompt.toPlainText())
+            self.prompt.setPlainText(d.chosen)
+            self.prompt.setFocus()
 
     # ---- the list ------------------------------------------------------------------
     def last(self, days: int) -> None:
@@ -388,6 +366,7 @@ class PullPage(QWidget):
             return
         days = self.dates()
         self.keep()
+        prompts.ran(prompt)
         self.set_busy(True)
         self.reading = True
 
@@ -573,13 +552,13 @@ class MainWindow(QMainWindow):
         QDesktopServices.openUrl(url)
 
     def tell(self, title: str, text: str, more: str = "") -> None:
-        m = QMessageBox(QMessageBox.Information, title, text, QMessageBox.Ok, self)
+        m = QMessageBox(QMessageBox.Information, title, text, QMessageBox.Ok, QApplication.activeModalWidget() or self)
         m.setInformativeText(more)
         m.exec()
 
     def ask(self, title: str, text: str, yes: str, careful: bool = False) -> bool:
         """Careful means pressing Enter goes back."""
-        m = QMessageBox(QMessageBox.Question, title, text, QMessageBox.NoButton, self)
+        m = QMessageBox(QMessageBox.Question, title, text, QMessageBox.NoButton, QApplication.activeModalWidget() or self)
         go = m.addButton(yes, QMessageBox.AcceptRole)
         back = m.addButton("Go back", QMessageBox.RejectRole)
         m.setDefaultButton(back if careful else go)

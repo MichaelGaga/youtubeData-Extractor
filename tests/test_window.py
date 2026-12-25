@@ -180,6 +180,66 @@ def test_delete_takes_one_page_and_keeps_the_rest(qt, win, monkeypatch):
     assert win.told[0][0] == "Couldn't delete it" and (paths.results_dir() / left()[0]).exists()
 
 
+def test_past_prompts_come_back(qt, win, ai):
+    day = QDate(2026, 3, 19).toPython()
+    v = engine.Video("vid", "Card preview", "Show", day, 60, False, "automatic", [(0.0, "hi")])
+    for n, asked in enumerate(("Sum it up", "Every bet", "Sum it up", "")):
+        engine.remember(paths.results_dir() / f"{n}.html", [v], asked)
+    p = win.pull
+
+    def window(do):
+        def reply():
+            d = QApplication.activeModalWidget()
+            do(d)
+            if d.isVisible():
+                d.reject()
+        QTimer.singleShot(0, reply)
+        click(p.past)
+
+    def names(d):
+        return [r["text"] for r in d.rows]
+
+    def first(d):                               # they come from the pages made so far
+        assert names(d) == ["Sum it up", "Every bet"] and d.rows[0]["times"] == 2 and d.text.toPlainText() == "Sum it up"
+        d.list.setCurrentRow(1)
+        click(d.top)
+        assert names(d) == ["Every bet", "Sum it up"] and d.top.text() == "Don't keep at the top"
+        click(d.go)
+    p.prompt.setPlainText("Half typed")
+    window(first)
+    assert p.prompt.toPlainText() == "Every bet"
+
+    def second(d):                              # what was in the box isn't lost
+        assert names(d) == ["Every bet", "Half typed", "Sum it up"]
+        d.list.setCurrentRow(2)
+        win.ask = lambda *a, **k: False
+        click(d.bin)
+        assert len(d.rows) == 3
+        win.ask = lambda *a, **k: True
+        click(d.bin)
+        assert names(d) == ["Every bet", "Half typed"] and d.text.toPlainText() == "Half typed"
+    window(second)
+    assert p.prompt.toPlainText() == "Every bet"
+
+    ai(lambda *_: "Fine")                       # reading videos puts the prompt on the list, even a long one
+    long = "**Everything** " + "about this fight " * 20 + "\nand more"
+    p.prompt.setPlainText(long)
+    p.fill({"a": {"id": "a", "title": "A", "seconds": 60, "live": False, "on": True, "about": "2026-03-19"}})
+    p.model.addItem("a-model")
+    p.model.setCurrentText("a-model")
+    click(p.read)
+    wait(qt, lambda: not p.busy)
+    win.show_page(0)
+
+    def third(d):
+        assert names(d) == ["Every bet", long, "Half typed"] and d.rows[1]["times"] == 1
+        assert d.list.horizontalScrollBar().maximum() == 0
+        while d.rows:
+            click(d.bin)
+        assert not d.go.isEnabled() and "Nothing here yet" in d.title.text()
+    window(third)
+
+
 def test_says_what_is_missing(qt, win):
     click(win.pull.find)
     click(win.pull.read)

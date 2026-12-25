@@ -46,7 +46,7 @@ class Guide:
             Step("Find its videos", "Leave the dates alone for now and press this.", p.find, lambda: bool(p.found)),
             Step("Tick what you want", "Click a video to tick it. Only ticked videos get pulled.",
                  p.table, lambda: bool(p.ticked())),
-            Step("Tell the AI what to do", "Type anything you want to know, or keep what's there.",
+            Step("Tell the AI what to do", "Type anything you want to know, or keep what's there. Past prompts brings back one you used before.",
                  p.prompt, lambda: False, "Next"),
             Step("Pick your AI", "Using Ollama? Type that PC's address, or keep localhost if it's this one. For an online AI, "
                  "pick it in the list and paste your key. Then press Find models.", p.ai_box, lambda: bool(p.model.currentText())),

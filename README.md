@@ -6,7 +6,7 @@ A Windows app for people who follow YouTube channels but don't have time to watc
 
 1. Paste one or more channel links and pick the dates.
 2. Tick the videos and past live streams you want.
-3. Type what the AI should do with each transcript, then press **Read the ticked videos**.
+3. Type what the AI should do with each transcript, or bring back an old one with **Past prompts**, then press **Read the ticked videos**.
 
 A page opens in the app with the answers, and stays under **Finished pages** until you press **Delete** on it. Every line links to the moment in the video, and the full transcript is one click away. If you tick *Also sort picks, results and news by fight*, it also groups what was said under each fight and marks anything it couldn't find in the transcript.
 
