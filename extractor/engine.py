@@ -51,13 +51,26 @@ class Video:
 def _ydl(**more):
     import yt_dlp
 
+    heard = []                           # with no video to play, YouTube's reason only comes as a warning
+
     class Quiet:
         def debug(self, m): pass
-        info = warning = error = debug
+        def warning(self, m): heard.append(m)
+        info = error = debug
     if paths.deno().exists():
         more["js_runtimes"] = {"deno": {"path": str(paths.deno())}}
-    return yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "logger": Quiet(), "skip_download": True,
-                             "ignore_no_formats_error": True, "sleep_interval_requests": 1, **more})
+    y = yt_dlp.YoutubeDL({"quiet": True, "logger": Quiet(), "skip_download": True,
+                          "ignore_no_formats_error": True, "sleep_interval_requests": 1, **more})
+    y.heard = heard
+    return y
+
+
+def turned_away(heard: List[str]) -> str:
+    """Why YouTube gave neither video nor captions."""
+    why = next((h for h in reversed(heard) if "sign in" in h.lower()), heard[-1] if heard else "YouTube gave nothing for this video")
+    if "not a bot" in why:
+        return "YouTube is turning this PC away for now, because it asked for a lot. Try again in a few hours."
+    return clean(re.sub(r"^\[\w+\] [\w-]+: ", "", why))
 
 
 def channel_base(link: str) -> str:
@@ -145,6 +158,8 @@ def read_video(v: dict, log: Callable = print) -> Video:
             got.lines = read_json3(y.urlopen(link).read().decode("utf-8"))
             if not got.lines:
                 got.captions = "none"
+        elif not info.get("formats"):            # not "no captions": the video itself wasn't handed over
+            raise RuntimeError(turned_away(y.heard))
     if got.lines:                                 # no captions yet? look again next time
         saved.parent.mkdir(parents=True, exist_ok=True)
         paths.write(saved, json.dumps({**asdict(got), "day": day.isoformat()}))

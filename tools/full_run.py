@@ -67,8 +67,8 @@ class App:
     def all(self, kind: str, name=None):
         return [w for w in self.win.descendants(control_type=kind) if w.is_visible() and (name is None or w.window_text() == name)]
 
-    def press(self, name: str, kind: str = "Button", nth: int = 0) -> None:
-        wait(lambda: self.all(kind, name), f"the {name} button")[nth].click_input()
+    def press(self, name: str) -> None:
+        wait(lambda: self.all("Button", name) + self.all("CheckBox", name), f"the {name} button")[0].click_input()
         time.sleep(0.6)
 
     def says(self, text: str) -> bool:
@@ -103,9 +103,10 @@ def choose(videos: list) -> tuple:
             got = engine.read_video(v)
             if got.lines:
                 return v, f"real captions from YouTube ({sum(len(t.split()) for _, t in got.lines)} words)"
-            why = "no captions"
+            why = f"\"{v['title']}\" has no captions"
         except Exception as ex:  # noqa: BLE001
             why = engine.clean(ex)
+            print(f"{v['title']}: {why}")
     v = short[0]
     said = ["welcome back everyone today we look at the main event", "i really like alex pereira to win this one by knockout",
             "his left hook is the best in the division and he keeps his range", "the price is minus one fifty and i put two units on it",

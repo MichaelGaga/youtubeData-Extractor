@@ -17,6 +17,8 @@ def youtube(monkeypatch):
     """youtube(answer) makes YouTube reply answer(url). An error is raised."""
     def use(answer, captions=b""):
         class Stand:
+            heard = []
+
             def __enter__(self):
                 return self
 
@@ -94,6 +96,19 @@ def test_a_transcript_is_pulled_once_and_a_damaged_one_again(youtube):
 def test_empty_captions_are_looked_for_again_next_time(youtube):
     youtube(lambda _: {"title": "x", "timestamp": 1773900000, "subtitles": {"en": track("en")}}, b'{"events": []}')
     assert engine.read_video(A).captions == "none" and not (paths.results_dir() / "transcripts" / "a.json").exists()
+
+
+@pytest.mark.parametrize("heard,says", [
+    (["[youtube] a: Sign in to confirm you're not a bot. Use --cookies", "[youtube] something small"], "turning this PC away"),
+    (["[youtube] a: Private video. Sign in if you've been granted access"], "^Private video"),
+    (["[youtube] a: This video isn't available in your country"], "^This video isn't available"), ([], "gave nothing")])
+def test_being_turned_away_is_not_called_no_captions(youtube, monkeypatch, heard, says):
+    youtube(lambda _: {"title": "x", "timestamp": 1773900000, "formats": []})
+    y = engine._ydl()
+    y.heard = heard
+    monkeypatch.setattr(engine, "_ydl", lambda **_: y)
+    with pytest.raises(RuntimeError, match=says):
+        engine.read_video(A)
 
 
 def test_one_video_that_wont_open_doesnt_stop_the_rest(youtube, ai):

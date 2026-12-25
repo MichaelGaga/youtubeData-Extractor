@@ -55,7 +55,7 @@ class YouTube:
         info = {"title": "UFC London Murphy vs Evloev bets", "channel": "Test show", "timestamp": stamp(2026, 3, 19),
                 "duration": 4100}
         if url.endswith("=c"):
-            return {**info, "title": "No caps"}
+            return {**info, "title": "No caps", "formats": [{}]}
         return {**info, "automatic_captions": {"en": [{"ext": "json3", "url": "translated"}],
                                                "en-orig": [{"ext": "json3", "url": "GOOD"}]}}
 

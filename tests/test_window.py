@@ -4,7 +4,6 @@ import json
 import time
 from types import SimpleNamespace
 
-import pytest
 from PySide6.QtCore import QDate, Qt, QTimer, QUrl
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
