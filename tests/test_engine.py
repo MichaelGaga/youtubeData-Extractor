@@ -70,7 +70,7 @@ def test_own_prompt_reads_the_whole_video_at_once_and_never_becomes_page_code(ai
 
     def answer(system, said, shaped):
         assert not shaped and "Who does he pick?" in system
-        assert "[0] line 0 " in said and "[8990] line 8990 " in said
+        assert "[0] line 0 " in said and " line 8990 " in said
         return "<think>hm</think>## Picks\n- **Prates** to win [75]\n- late [99999]\n- early [0–13]\n<script>x</script>"
     asked = ai(answer)
     text, _ = run_prompt(monkeypatch, v)
@@ -78,6 +78,27 @@ def test_own_prompt_reads_the_whole_video_at_once_and_never_becomes_page_code(ai
     assert asked[0]["options"]["num_ctx"] > len(asked[0]["messages"][1]["content"]) / 3.5 + 4000
     assert "<h4>Picks</h4>" in text and "&t=75s'>1:15</a>" in text and "&t=13s'>0:13</a>" in text and "&lt;script&gt;" in text
     assert "99999" not in text and "hm</think>" not in text
+
+
+def test_no_sorted_notes_does_not_say_the_video_was_useless(ai, monkeypatch):
+    monkeypatch.setattr(engine, "read_video", lambda *_: video())
+    ai(lambda _, __, shaped: '{"notes": []}' if shaped else "- Prates to win")
+    page, _ = engine.run([{"id": "vid", "title": "t"}], *DAYS, "localhost", "m", prompt="Who does he pick?")
+    text = page.read_text(encoding="utf-8")
+    assert "Prates to win" in text and "nothing useful" not in text and "no separate notes" in text
+
+
+def test_captions_are_joined_into_sentences_without_losing_a_word():
+    v = video()
+    v.lines = [(2.0, "He won. But I"), (4.0, "am not sure"), (6.0, "why. Maybe"), (50.0, "luck")]
+    assert engine.sentences(v) == "[2] He won.\n[2] But I am not sure why.\n[6] Maybe\n[50] luck"
+
+
+def test_an_answer_has_a_length_limit_and_both_kinds_of_time_become_links(ai, monkeypatch):
+    asked = ai(lambda *_: "He might retire. 【0】 Or not. [0]")
+    page = run_prompt(monkeypatch, video(), "gpt-oss:20b")
+    assert asked[0]["options"]["num_predict"] == engine.ANSWER_ROOM
+    assert "【" not in str(page) and engine.answer_html("a 【0】 b [0]", video()).count("<a href") == 2
 
 
 def test_an_empty_answer_is_asked_again(ai, monkeypatch):
@@ -105,7 +126,7 @@ def test_only_gpt_oss_is_told_how_much_to_think(ai, monkeypatch):
     run_prompt(monkeypatch, video(), "gpt-oss:20b")
     run_prompt(monkeypatch, video(), "gemma3")
     engine.ask("localhost", "gpt-oss:20b", video(), engine.event_for(video(), []))
-    assert asked[0]["think"] == "low" and "think" not in asked[1]
+    assert asked[0]["think"] == "medium" and "think" not in asked[1]     # low gets facts wrong
     assert asked[2]["think"] == "medium"         # low thinking makes up the quotes
 
 
