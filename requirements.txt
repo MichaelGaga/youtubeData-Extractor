@@ -1,0 +1,5 @@
+PySide6>=6.6
+requests>=2.32
+yt-dlp[default]
+deno>=2.3
+certifi

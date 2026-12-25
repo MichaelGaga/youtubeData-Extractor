@@ -1,0 +1,105 @@
+name: Build Windows exe
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --upgrade -r requirements.txt pyinstaller pytest pillow
+
+      - name: Run the tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q
+
+      - name: Build the exe
+        run: pyinstaller --noconfirm --clean extractor.spec
+
+      - name: Self-test the built app
+        timeout-minutes: 3
+        run: |
+          $exe = "dist\YouTube Data Extractor\YouTube Data Extractor.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList "--selftest" -PassThru
+          $null = $p.Handle  # keeps the exit code readable
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "Self-test hung" }
+          Get-Content "dist\YouTube Data Extractor\selftest.txt" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "Self-test failed with code $($p.ExitCode)" }
+          Remove-Item "dist\YouTube Data Extractor\selftest.txt" -ErrorAction SilentlyContinue
+
+      - name: Build the installer
+        run: |
+          $ver = (Select-String -Path extractor\__init__.py -Pattern '__version__ = "([^"]+)"').Matches[0].Groups[1].Value
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DAppVersion=$ver" installer\setup.iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
+          Get-ChildItem dist-installer
+
+      - name: Self-test the installer (install, run, uninstall)
+        timeout-minutes: 6
+        run: |
+          $setup = (Get-ChildItem dist-installer\*.exe)[0].FullName
+          $dir = "$env:RUNNER_TEMP\ExtractorInstallTest"
+          $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/NORESTART","/DIR=`"$dir`"" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Install failed with code $($p.ExitCode)" }
+          $exe = "$dir\YouTube Data Extractor.exe"
+          if (-not (Test-Path $exe)) { throw "Installed exe not found" }
+          $menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\YouTube Data Extractor\YouTube Data Extractor.lnk"
+          if (-not (Test-Path $menu)) { throw "Start menu shortcut not found" }
+          $r = Start-Process -FilePath $exe -ArgumentList "--selftest" -PassThru
+          $null = $r.Handle
+          if (-not $r.WaitForExit(120000)) { $r.Kill(); throw "Installed app self-test hung" }
+          Get-Content "$dir\selftest.txt" -ErrorAction SilentlyContinue
+          if ($r.ExitCode -ne 0) { throw "Installed app self-test failed with code $($r.ExitCode)" }
+          $u = Start-Process -FilePath "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru -Wait
+          for ($i = 0; $i -lt 30 -and (Test-Path $exe); $i++) { Start-Sleep -Seconds 2 }
+          if (Test-Path $exe) { throw "Uninstall left the app behind" }
+          "Installer self-test OK"
+
+      - name: Put the installer on the Latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = (Select-String -Path extractor\__init__.py -Pattern '__version__ = "([^"]+)"').Matches[0].Groups[1].Value
+          $date = Get-Date -Format "dd-MMM-yyyy"
+          gh release delete latest --yes --cleanup-tag 2>$null
+          $setup = (Get-ChildItem dist-installer\*.exe)[0].FullName
+          $notes = "Download YouTube-Data-Extractor-Setup-$ver.exe and run it. It installs for you only (no admin needed), adds desktop and Start menu shortcuts and an uninstaller, and updates itself after that. Your settings and finished pages are kept."
+          $changes = "release-notes/$ver.md"
+          if (Test-Path $changes) {
+            $notes = (Get-Content $changes -Raw).Trim() + "`n`n" + $notes
+          }
+          gh release create latest $setup --target $env:GITHUB_SHA --title "YouTube Data Extractor $ver - built $date" --notes $notes
+
+      - name: Verify published downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/latest" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $release.draft) { throw "Latest release is unavailable" }
+          $files = @(Get-ChildItem dist-installer/*.exe)
+          foreach ($file in $files) {
+            $asset = $release.assets | Where-Object { $_.name -eq $file.Name }
+            if ($asset.state -ne 'uploaded' -or $asset.size -ne $file.Length) {
+              throw "Missing or incomplete release asset $($file.Name)"
+            }
+            Write-Host "Verified $($asset.browser_download_url) ($($asset.size) bytes)"
+          }
