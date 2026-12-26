@@ -8,3 +8,4 @@ selftest.txt
 dist-installer/
 screens/
 deno/
+.coverage
