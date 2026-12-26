@@ -1,5 +1,5 @@
 PySide6>=6.6
 requests>=2.32
-yt-dlp[default]==2026.12.6
+yt-dlp[default]==2026.12.12
 deno>=2.3
 certifi
