@@ -40,7 +40,7 @@ def says(text, end="stop"):
     return Reply({"choices": [{"message": {"content": text}, "finish_reason": end}]})
 
 
-@pytest.mark.parametrize("place", ["openrouter", "gemini", "groq", "openai"])
+@pytest.mark.parametrize("place", [p for p, about in ais.PLACES.items() if about["how"] == "openai" and p != "other"])
 def test_openai_style_places(server, place):
     sent = server(says("Prates wins"))
     assert ais.chat(Ai(place, "m1", key=f" {KEY}\n"), "rules", "the talk") == "Prates wins"
@@ -95,6 +95,42 @@ def test_model_lists_leave_out_what_cant_write(server):
     assert ais.models(Ai("gemini", key=KEY)) == ["gemini-a"]
     server(Reply({"data": [{"id": "z/paid"}, {"id": "a/pics", "architecture": {"output_modalities": ["image"]}}, {"id": "b/x:free"}]}))
     assert ais.models(Ai("openrouter", key=KEY)) == ["b/x:free", "z/paid"]
+
+
+@pytest.mark.parametrize("typed,asks", [
+    ("localhost:1234", "http://localhost:1234/v1"), ("192.168.1.5:8000/", "http://192.168.1.5:8000/v1"), ("my-pc:8000/v1", "http://my-pc:8000/v1"),
+    ("api.example.com", "https://api.example.com/v1"), ("https://api.example.com/inference/v1/chat/completions", "https://api.example.com/inference/v1"),
+    ("https://x.com/v1/models", "https://x.com/v1"), (" ", "")])
+def test_any_way_of_typing_an_address_works(typed, asks):
+    assert ais.other_base(typed) == asks
+
+
+def test_other_ai_with_and_without_a_key(server):
+    sent = server(says("Prates wins"))
+    assert ais.chat(Ai("other", "m1", "localhost:1234"), "r", "t") == "Prates wins"
+    ais.chat(Ai("other", "m1", "localhost:1234", KEY), "r", "t")
+    assert [s[2] for s in sent] == [{}, {"Authorization": f"Bearer {KEY}"}] and sent[0][1] == "http://localhost:1234/v1/chat/completions"
+    server(Reply({"error": "no such model"}, 404))
+    with pytest.raises(NoAnswer, match="localhost:1234 turned this one down. It said: no such model"):
+        ais.chat(Ai("other", "m1", "localhost:1234"), "r", "t")
+
+
+def test_answers_in_pieces_and_cut_off_ones(server):
+    server(says([{"type": "thinking", "thinking": []}, {"type": "text", "text": "Prates "}, {"type": "text", "text": "wins"}]))
+    assert ais.chat(Ai("mistral", "m", key=KEY), "r", "t") == "Prates wins"
+    server(says("Prat", "insufficient_system_resource"))
+    with pytest.raises(NoAnswer, match="DeepSeek stopped halfway"):
+        ais.chat(Ai("deepseek", "m", key=KEY), "r", "t")
+
+
+def test_model_lists_of_every_shape(server):
+    server(Reply([{"id": "a/chat", "type": "chat"}, {"id": "a/draws", "type": "image"}, {"id": "a/new"}]))
+    assert ais.models(Ai("together", key=KEY)) == ["a/new", "a/chat"]
+    server(Reply({"data": [{"id": "m-ocr"}, {"id": "m-1", "capabilities": {"completion_chat": True}}, {"id": "m-1", "capabilities": {"completion_chat": True}},
+                           {"id": "m-2", "capabilities": {"completion_chat": False}}]}))
+    assert ais.models(Ai("mistral", key=KEY)) == ["m-1"]
+    server(Reply("hello"))
+    assert ais.models(Ai("other", address="localhost:1")) == []
 
 
 def test_a_whole_run_with_a_key(server, monkeypatch):

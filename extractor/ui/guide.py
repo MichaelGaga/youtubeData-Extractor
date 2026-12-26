@@ -49,7 +49,7 @@ class Guide:
             Step("Tell the AI what to do", "Type anything you want to know, or keep what's there. Past prompts brings back one you used before.",
                  p.prompt, lambda: False, "Next"),
             Step("Pick your AI", "Using Ollama? Type that PC's address, or keep localhost if it's this one. For an online AI, "
-                 "pick it in the list and paste your key. Then press Find models.", p.ai_box, lambda: bool(p.model.currentText())),
+                 "pick it in the list and paste your key. Not in the list? Pick Other. Then press Find models.", p.ai_box, lambda: bool(p.model.currentText())),
             Step("Read them", "Press this. The finished page opens by itself.", p.read, lambda: p.reading),
         ]
         self.ring = Ring(win)

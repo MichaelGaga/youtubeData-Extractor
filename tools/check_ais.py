@@ -12,7 +12,7 @@ from extractor import ai  # noqa: E402
 
 wrong = 0
 for place, about in ai.PLACES.items():
-    if place == "ollama":
+    if place in ("ollama", "other"):
         continue
     try:
         said = "answered, but should have refused: " + ai.chat(ai.Ai(place, "no-such-model", key="made-up-key"), "hi", "hi")

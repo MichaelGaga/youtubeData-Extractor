@@ -44,6 +44,7 @@ QPushButton#dark:hover {{ background: #2c2f36; }}
 QPushButton#dark:disabled {{ background: #8d9199; border-color: #8d9199; }}
 QPlainTextEdit, QLineEdit, QComboBox, QDateEdit {{ background: #ffffff; border: 2px solid {INK}; border-radius: 4px; padding: 5px 8px; selection-background-color: {BLUE}; }}
 QLineEdit, QComboBox, QDateEdit {{ min-height: 26px; }}
+QComboBox {{ selection-background-color: #dfe8f8; }}
 QPlainTextEdit:focus, QLineEdit:focus, QComboBox:focus, QDateEdit:focus {{ border-color: {BLUE}; }}
 QPlainTextEdit, QLineEdit {{ placeholder-text-color: {SOFT}; }}
 QComboBox::drop-down, QDateEdit::drop-down {{ border: 0; width: 28px; }}

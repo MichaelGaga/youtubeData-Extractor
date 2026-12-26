@@ -172,12 +172,31 @@ def main(exe: str) -> None:
     wait(lambda: PROMPT in prompt.window_text() or PROMPT in prompt.iface_value.CurrentValue, "the old prompt in the box")
     step("Past prompts brings the prompt back")
 
+    combos = sorted((w for w in app.all("ComboBox") if w.rectangle().left > links.rectangle().right), key=lambda w: w.rectangle().top)
+    combos[0].click_input()
+    keyboard.send_keys("{END}{ENTER}")
+    time.sleep(1)
+    site = sorted((w for w in app.all("Edit") if w.rectangle().left > links.rectangle().right), key=lambda w: w.rectangle().top)[1]
+    app.type_in(site, "localhost:11434")         # Ollama also answers the way online AIs do, so it can play the part
+    app.press("Find models")
+    time.sleep(3)
+    app.type_in(combos[1], "qwen2.5:1.5b")
+    picture("5-other-ai")
+    app.press("Read the ticked videos")
+    page = wait(lambda: next((f for f in pages.glob("Digest*.html") if f != page), None), "the second page", 900)
+    wait(lambda: app.all("Button", "Back"), "the page to open")
+    text = page.read_text(encoding="utf-8")
+    assert "The AI gave no answer" not in text and "turned this one down" not in text, text[-3000:]
+    assert json.loads((HOME / "config.json").read_text(encoding="utf-8"))["other_address"] == "localhost:11434"
+    step("Other works too: any AI by its address")
+    picture("6-second-page")
+
     app.press("Finished pages")
     if app.all("Button", "Back"):
         app.press("Back")
     press_delete(app)
     app.pop_up("Delete this page?")
-    picture("5-delete-asks")
+    picture("7-delete-asks")
     keyboard.send_keys("{ENTER}")
     time.sleep(1)
     assert page.exists(), "Enter deleted it"
@@ -195,7 +214,7 @@ def main(exe: str) -> None:
     assert saved["links"] == CHANNEL and saved["prompt"] == PROMPT, saved
     app = App(exe)
     assert not app.says("Paste a channel")
-    picture("6-opened-again")
+    picture("8-opened-again")
     app.close()
     step("closes, and opens again with everything still there")
     print(f"FULL RUN OK, with {source}")
