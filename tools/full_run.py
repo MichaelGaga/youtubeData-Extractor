@@ -133,6 +133,11 @@ def main(exe: str) -> None:
     video, source = choose(engine.list_videos(CHANNEL, today - dt.timedelta(14), today))
     print(f"Video: {video['title']} ({video['id']}). Transcript: {source}", flush=True)
 
+    long_ago = engine.list_videos(CHANNEL, today - dt.timedelta(90), today)
+    first = min(v["about"] for v in long_ago if v["about"])
+    assert first <= (today - dt.timedelta(80)).isoformat(), f"90 days only went back to {first}: {len(long_ago)} videos"
+    step(f"lists a busy channel's last 90 days whole ({len(long_ago)} videos, back to {first})")
+
     app = App(exe)
     wait(lambda: app.says("Paste a channel"), "the guide on the first open")
     step("opens, and the guide starts by itself")

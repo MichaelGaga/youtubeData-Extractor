@@ -99,7 +99,7 @@ def test_model_lists_leave_out_what_cant_write(server):
 
 
 @pytest.mark.parametrize("typed,asks", [
-    ("localhost:1234", "http://localhost:1234/v1"), ("192.168.1.5:8000/", "http://192.168.1.5:8000/v1"), ("my-pc:8000/v1", "http://my-pc:8000/v1"),
+    ("localhost:1234", "http://localhost:1234/v1"), ("192.168.1.5:8000/", "http://192.168.1.5:8000/v1"), ("my-pc:8000/v1", "http://my-pc:8000/v1"), ("mike-pc.local:1234", "http://mike-pc.local:1234/v1"),
     ("api.example.com", "https://api.example.com/v1"), ("https://api.example.com/inference/v1/chat/completions", "https://api.example.com/inference/v1"),
     ("https://x.com/v1/models", "https://x.com/v1"), (" ", "")])
 def test_any_way_of_typing_an_address_works(typed, asks):
@@ -132,6 +132,15 @@ def test_model_lists_of_every_shape(server):
     assert ais.models(Ai("mistral", key=KEY)) == ["m-1"]
     server(Reply("hello"))
     assert ais.models(Ai("other", address="localhost:1")) == []
+
+
+@pytest.mark.parametrize("reply,asked", [(says("half", "length"), 1), (says("wont", "content_filter"), 1), (says("no notes here"), 2)])
+def test_a_paid_ai_is_not_asked_again_after_a_no(server, monkeypatch, reply, asked):
+    v = engine.Video("vid", "Prates vs Morales", "Show", dt.date(2026, 12, 25), 60, False, "automatic", [(5.0, "i like prates")])
+    monkeypatch.setattr(engine, "read_video", lambda *_: v)
+    sent = server(reply)
+    page, counts = engine.run([{"id": "vid", "title": "t"}], v.day, v.day, Ai("openai", "big-model", key=KEY))
+    assert len(sent) == asked and counts["notes"] == 0 and "Try another model" in page.read_text(encoding="utf-8")
 
 
 def test_a_whole_run_with_a_key(server, monkeypatch):

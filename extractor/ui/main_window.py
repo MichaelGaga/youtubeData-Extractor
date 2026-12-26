@@ -150,7 +150,7 @@ class PullPage(QWidget):
         self.model.completer().setFilterMode(Qt.MatchContains)
         box.addWidget(self.model)
         lay.addWidget(self.ai_box)
-        self.used = s.place                     # the AI whose key and model are on screen
+        self.used = self.place.currentData()    # the AI whose key and model are on screen
         self.show_ai()
         self.place.currentIndexChanged.connect(lambda *_: self.switch_ai())
         lay.addSpacing(8)

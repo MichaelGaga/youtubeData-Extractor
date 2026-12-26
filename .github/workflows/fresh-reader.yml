@@ -52,6 +52,17 @@ jobs:
           git push
           gh workflow run build-exe.yml --ref main
 
+      # A build can fail for a passing reason, like a download that broke off. Then the next look starts it again.
+      - name: Release what is still waiting
+        if: ${{ !steps.look.outputs.new }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          have=$(grep -oP '__version__ = "\K[^"]+' extractor/__init__.py)
+          out=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/latest" --jq .name)
+          echo "In the repo: $have. Released: $out"
+          case " $out " in *" $have "*) ;; *) gh workflow run build-exe.yml --ref main ;; esac
+
       # GitHub switches a timer off after 60 quiet days. This starts the count again.
       - name: Keep the timer on
         env:
