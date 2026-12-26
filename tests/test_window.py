@@ -455,6 +455,17 @@ def test_the_first_open_shows_the_guide_and_later_ones_dont(qt, win, monkeypatch
     assert not win.guide.active
 
 
+def test_opens_with_a_damaged_page_list_or_an_ai_it_doesnt_know(qt):
+    (paths.results_dir() / "a.html").write_text("x", encoding="utf-8")
+    (paths.results_dir() / "pages.json").write_text('[{"file": "a.html"}]', encoding="utf-8")
+    paths.config_path().write_text('{"place": "gone"}', encoding="utf-8")
+    w = MainWindow()
+    assert w.pull.used == "ollama" and len(w.results.rows) == 1
+    for broken in ("{}", "[1]", "[{}]", "nul"):
+        (paths.results_dir() / "pages.json").write_text(broken, encoding="utf-8")
+        assert engine.past_pages() == []
+
+
 def test_what_you_typed_is_there_after_closing(qt, win):
     win.pull.links.setPlainText("@show")
     win.pull.prompt.setPlainText("My prompt")

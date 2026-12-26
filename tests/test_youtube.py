@@ -41,9 +41,43 @@ def youtube(monkeypatch):
 @pytest.mark.parametrize("typed,base", [
     ("@show", "https://www.youtube.com/@show"), ("youtube.com/@show/videos", "https://youtube.com/@show"),
     ("https://www.youtube.com/@show/streams?view=2", "https://www.youtube.com/@show"),
-    (" https://www.youtube.com/channel/UC1/ ", "https://www.youtube.com/channel/UC1")])
+    (" https://www.youtube.com/channel/UC1/ ", "https://www.youtube.com/channel/UC1"), ("show", "https://www.youtube.com/@show"),
+    ("https://www.youtube.com/@show/live", "https://www.youtube.com/@show"), ("@show/videos", "https://www.youtube.com/@show"),
+    ("https://www.youtube.com/@show/search?query=ufc", "https://www.youtube.com/@show"), ("m.youtube.com/c/show/videos", "https://m.youtube.com/c/show")])
 def test_any_kind_of_channel_link_works(typed, base):
     assert engine.channel_base(typed) == base
+
+
+@pytest.mark.parametrize("typed", ["https://www.youtube.com/watch?v=abc", "https://youtu.be/abc?si=1", "youtube.com/live/abc", "https://www.youtube.com/playlist?list=1"])
+def test_a_link_to_one_video_says_to_paste_the_channel(typed):
+    with pytest.raises(RuntimeError, match="Paste the channel's link"):
+        engine.list_videos(typed, *DAYS)
+
+
+@pytest.mark.parametrize("days_ago,seen,asked", [(10, 11, [150]), (200, 244, [150, 600]), (2900, 2400, [150, 600, 2400])])
+def test_a_busy_channel_is_looked_through_as_far_as_the_dates_go(monkeypatch, days_ago, seen, asked):
+    """One video a day for ten years."""
+    now, went, said = dt.datetime.now(), [], []
+
+    class Busy:
+        def __init__(self, playlistend, **_):
+            self.most = playlistend
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def extract_info(self, url, download=False):
+            if url.endswith("streams"):
+                return {"entries": []}
+            went.append(self.most)
+            return {"entries": [{"id": str(i), "title": "x", "timestamp": (now - dt.timedelta(i)).timestamp()} for i in range(min(3650, self.most))]}
+    monkeypatch.setattr(engine, "_ydl", Busy)
+    found = engine.list_videos("@show", now.date() - dt.timedelta(days_ago), now.date(), said.append)
+    assert went == asked and len(found) >= min(seen, days_ago)
+    assert bool(said) == (days_ago == 2900)
 
 
 def test_a_channel_with_no_live_tab_still_lists_its_videos(youtube):

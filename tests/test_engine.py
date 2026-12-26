@@ -1,5 +1,6 @@
 import datetime as dt
 import json
+import time
 
 import pytest
 
@@ -207,9 +208,9 @@ def test_the_same_bet_twice_is_one_note():
 
 
 def test_numbered_lists_keep_their_numbers():
-    page = engine.answer_html("## Ranking\n1. Prates\n2. Morales\nwhy\n3) Page\n- also\n#1 pick is Prates\n---", video())
+    page = engine.answer_html("## Ranking\n1. Prates\n2. Morales\nwhy\n3) Page\n- also\n#1 pick is Prates\n---\n***\n*maybe* 2 * 3 * 4 and **sure**", video())
     assert page == ("<h4>Ranking</h4><ol start=1><li>Prates</li><li>Morales</li></ol><p>why</p><ol start=3><li>Page</li></ol>"
-                    "<ul><li>also</li></ul><p>#1 pick is Prates</p>")
+                    "<ul><li>also</li></ul><p>#1 pick is Prates</p><p><em>maybe</em> 2 * 3 * 4 and <strong>sure</strong></p>")
 
 
 @pytest.mark.parametrize("odds,heard", [("-250", "minus two to fifty"), ("+100", "even"), ("+1000", "one thousand"), ("-300", "three hundred"),
@@ -218,8 +219,47 @@ def test_more_prices_as_people_say_them(odds, heard):
     assert any(way in heard for way in engine.said_ways(odds))
 
 
-def test_no_price_has_no_way_to_say_it():
-    assert engine.said_ways("evens") == []
+@pytest.mark.parametrize("odds,heard", [
+    ("1.85", "one eighty five"), ("$1.85", "a dollar eighty five"), ("1.85", "1.85"), ("1.85", "one point eight five"), ("2.5", "two fifty"),
+    ("2.50", "$2.50"), ("1.05", "one oh five"), ("2.00", "two dollars"), ("2.00", "even money"), ("3.4", "three point four"), ("11.0", "eleven dollars"),
+    ("6/4", "six to four"), ("6/4", "6/4"), ("evens", "even money"), ("-150 (1.67)", "minus one fifty")])
+def test_australian_and_british_prices_are_heard_too(odds, heard):
+    around = f" {' '.join(engine.words(heard))} "
+    assert any(f" {way} " in around for way in engine.said_ways(odds))
+
+
+@pytest.mark.parametrize("odds,heard", [("1.85", "one ninety"), ("6/4", "five to four"), ("evens", "minus one ten"), ("favourite", "favourite")])
+def test_another_price_is_still_doubted(odds, heard):
+    around = f" {' '.join(engine.words(heard))} "
+    assert not any(f" {way} " in around for way in engine.said_ways(odds))
+
+
+A_NOTE = '{"fighter": "A", "kind": "pick", "words": "x {y}"}'
+
+
+@pytest.mark.parametrize("text,count", [
+    (f'{{"notes": [{A_NOTE}]}}', 1), (f"[{A_NOTE}, {A_NOTE}]", 2), (f"{A_NOTE}\n{A_NOTE}", 2), (f'{{"notes": [{A_NOTE},]}}', 1),
+    (f'Here {{you}} go:\n```json\n{{"notes": [{A_NOTE}]}}\n```\nHope {{that}} helps', 1),
+    (f'{{"notes": [{A_NOTE}, {{"fighter": "B", "kind": pick}}, {A_NOTE}]}}', 2), ('{"notes": []}', 0), ("[]", 0), ('{"notes": ["text"]}', 0)])
+def test_notes_are_read_however_the_ai_wraps_them(text, count):
+    assert len(engine.read_notes(text)) == count
+
+
+@pytest.mark.parametrize("text", ["", "Sorry, I can't.", '{"answer": 1}', '{"notes": '])
+def test_an_answer_with_no_notes_in_it_is_not_taken_for_none(text):
+    with pytest.raises(ValueError):
+        engine.read_notes(text)
+
+
+def test_a_long_live_stream_is_checked_quickly():
+    said = "he is going to land that left hook and i think prates wins it".split()
+    lines = [(i * 3.0, " ".join(said[(i + k * 5) % len(said)] for k in range(9))) for i in range(4800)]
+    lines[4000] = (12000.0, "morales by submission is my best bet tonight")
+    v = engine.Video("v", "Prates vs Morales", "Show", dt.date(2026, 3, 19), 14400, True, "automatic", lines)
+    card = engine.Event("Card", v.day, [("Carlos Prates", "Michael Morales")] + [(f"Some Body{i}", f"Other Man{i}") for i in range(12)])
+    start = time.monotonic()
+    notes = [engine.check_note({"fighter": "Morales", "kind": "pick", "words": "morales by submission is my best bet"}, v, card) for _ in range(5)]
+    assert notes[0]["sec"] == 12000 and not notes[0]["doubts"] and time.monotonic() - start < 10
 
 
 def test_a_half_heard_name_is_settled_by_the_fight_being_talked_about():

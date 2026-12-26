@@ -5,6 +5,8 @@ import json
 import re
 from dataclasses import asdict, dataclass, field
 from difflib import SequenceMatcher
+from functools import lru_cache
+from itertools import accumulate
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -15,6 +17,7 @@ from .ai import Ai, AiGone, NoAnswer, chat
 from .namematch import match, plain
 
 CARD_URL = "https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard"
+LOOK_BACK = (150, 600, 2400)          # how many of a channel's newest videos to list, until the dates are covered
 SAME_SEC = 90                         # the same note twice within this long is one note
 NICKNAMES = {"mvp": "Michael Page", "michael venom page": "Michael Page", "do bronx": "Charles Oliveira",
              "poatan": "Alex Pereira", "volk": "Alexander Volkanovski", "dricus": "Dricus Du Plessis"}
@@ -74,38 +77,50 @@ def turned_away(heard: List[str]) -> str:
 
 
 def channel_base(link: str) -> str:
-    link = link.strip().split("?")[0].rstrip("/")
-    if link.startswith("@"):
-        link = "https://www.youtube.com/" + link
+    """The channel's own address, from any of its pages or just its name."""
+    link = re.split(r"[?#]", link.strip())[0].rstrip("/")
+    if link.startswith("@") or re.fullmatch(r"[\w-]+", link):
+        link = "https://www.youtube.com/@" + link.lstrip("@")
     if "://" not in link:
         link = "https://" + link
-    return re.sub(r"/(videos|streams|shorts|featured|playlists|community|about)$", "", link)
+    if re.search(r"//youtu\.be/|youtube\.com/(watch|live|shorts|embed|playlist)\b", link):
+        raise RuntimeError("That link is one video or playlist. Paste the channel's link, like https://www.youtube.com/@channelname")
+    m = re.match(r"https?://(?:[\w-]+\.)?youtube\.com/(?:(?:channel|c|user)/)?[^/]+", link)
+    return m[0] if m else link
 
 
 def list_videos(link: str, start: dt.date, end: dt.date, log: Callable = print) -> List[dict]:
     """Uploads and finished live streams that could fall in the dates. YouTube's list only
     gives rough dates ("2 weeks ago"), so this keeps a margin. You tick the ones you want."""
-    today, found, reached = dt.date.today(), {}, 0
+    today, found, reached, base = dt.date.today(), {}, 0, channel_base(link)
+
+    def slack(day: dt.date) -> dt.timedelta:
+        return dt.timedelta(max(2, int((today - day).days * 0.2)))
+
     for tab in ("videos", "streams"):
-        opts = {"extract_flat": True, "playlistend": 150,
-                "extractor_args": {"youtubetab": {"approximate_date": [""]}}}
         try:
-            with _ydl(**opts) as y:
-                info = y.extract_info(f"{channel_base(link)}/{tab}", download=False)
+            for most in LOOK_BACK:               # further down only when the dates ask for it
+                with _ydl(extract_flat=True, playlistend=most, extractor_args={"youtubetab": {"approximate_date": [""]}}) as y:
+                    listed = list(filter(None, (y.extract_info(f"{base}/{tab}", download=False) or {}).get("entries") or []))
+                stamps = [v["timestamp"] for v in listed if v.get("timestamp")]
+                oldest = dt.datetime.fromtimestamp(min(stamps)).date() if stamps else None
+                if len(listed) < most or not oldest or oldest < start - slack(oldest):
+                    break
+            else:
+                log(f"  Only the newest {most:,} could be looked through, back to {nice_date(oldest)}.")
             reached += 1
         except Exception as e:  # noqa: BLE001  a channel with no Live tab lands here
             why = clean(e)
             log("  No live streams on this channel." if "does not have a" in why else f"  {tab}: {why}")
             continue
-        for v in filter(None, info.get("entries") or []):
+        for v in listed:
             day = None
             if v.get("live_status") in ("is_live", "is_upcoming") or not v.get("id"):
                 continue
             stamp = v.get("timestamp")
             if stamp:
                 day = dt.datetime.fromtimestamp(stamp).date()
-                slack = max(2, int((today - day).days * 0.2))
-                if not start - dt.timedelta(slack) <= day <= end + dt.timedelta(slack):
+                if not start - slack(day) <= day <= end + slack(day):
                     continue
             found.setdefault(v["id"], {
                 "id": v["id"], "title": v.get("title") or "", "live": tab == "streams",
@@ -248,7 +263,7 @@ camp, layoff, next fight), or a clear opinion on how good a fighter is.
 - kind: "pick" only if the speaker says they bet it or picks the winner; "lean" if they like it but hold back; "prop" for a bet
   on anything except who wins; "pass" if they say no bet; "what happened" for how a fight went; "fighter news"; "opinion".
 - bet: the note itself in 12 words or fewer. For a bet, the bet. Otherwise what happened or what was said.
-- odds, stake: only if said out loud, else "". Write odds like -150 or +120.
+- odds, stake: only if said out loud, else "". Write odds the way they were said: -150 or +120, or 1.85, or 6/4. Never convert.
 - who: the speaker's name if the captions give it, else "".
 - reason: why, or the detail behind it, in your own words, 25 words or fewer.
 - words: 5 to 12 words copied letter for letter from one or two caption lines, spelling mistakes and all. Never a summary.
@@ -268,8 +283,28 @@ def ask(ai: Ai, v: Video, card: Event, plain_json: bool = False) -> List[dict]:
     rules = RULES.replace("{card}", known_fights(card)) + f"\nThe video is called: {v.title}"
     plain_json = plain_json or ai.online             # not every online AI can be held to a shape
     text = chat(ai, rules + (SHAPE_IN_WORDS if plain_json else ""), transcript(v), None if plain_json else SHAPE)
-    found = json.loads(text[text.find("{"): text.rfind("}") + 1])        # nothing readable raises ValueError
-    return [n for n in found["notes"] if isinstance(n, dict)]
+    return read_notes(text)
+
+
+def read_notes(text: str) -> List[dict]:
+    """The notes in an AI's answer, also when it adds words around them, forgets the outer part or breaks one of them."""
+    out, understood, at = [], bool(re.search(r"\[\s*\]", text)), text.find("{")
+    while at >= 0:
+        try:
+            got, end = json.JSONDecoder().raw_decode(text, at)
+        except ValueError:
+            end = at + 1
+        else:
+            if isinstance(got.get("notes"), list):
+                out += [n for n in got["notes"] if isinstance(n, dict)]
+                understood = True
+            elif "fighter" in got or "words" in got:
+                out.append(got)
+                understood = True
+        at = text.find("{", end)
+    if not understood:
+        raise ValueError("no notes in it")
+    return out
 
 
 # ---- your own prompt -----------------------------------------------------------------
@@ -334,6 +369,7 @@ def answer_html(text: str, v: Video) -> str:
         t = html.escape(line.strip(), quote=False).replace("【", "[").replace("】", "]")     # gpt-oss likes 【75】
         t = re.sub(r"\[(\d+(?:\]?\s*[,;\-\u2010-\u2014]\s*\[?\d+)*)\]", link, t)
         t = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", t)
+        t = re.sub(r"(?<![\w*])\*(?![\s*])([^*]+)(?<!\s)\*(?![\w*])", r"<em>\1</em>", t)
         item = re.match(r"(?:[-*•]|(\d+)[.)])\s+(.*)", t)
         kind = "" if not item else "ol" if item[1] else "ul"
         if inside and kind != inside:
@@ -343,7 +379,7 @@ def answer_html(text: str, v: Video) -> str:
             out.append(f"{begin}<li>{item[2]}</li>")
         elif re.match(r"#+\s", t):
             out.append(f"<h4>{t.lstrip('# ')}</h4>")
-        elif t and set(t) != {"-"}:
+        elif t and not re.fullmatch(r"-+|\*+|_+", t):        # a line drawn between two parts
             out.append(f"<p>{t}</p>")
         inside = kind
     return "".join(out) + (f"</{inside}>" if inside else "")
@@ -352,6 +388,7 @@ def answer_html(text: str, v: Video) -> str:
 # ---- checking the AI against the captions -------------------------------------------------
 ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen " \
        "sixteen seventeen eighteen nineteen".split()
+EVEN = ["even", "evens"]
 TENS = "x ten twenty thirty forty fifty sixty seventy eighty ninety".split()
 
 
@@ -364,10 +401,10 @@ def two(n: int) -> str:
 
 
 def said_ways(odds: str) -> List[str]:
-    """How a price sounds: -115 is "one fifteen", +205 is "two oh five"."""
-    m = re.search(r"\d{3,4}", odds)
+    """How a price sounds: -115 is "one fifteen", +205 is "two oh five", 1.85 is "one eighty five"."""
+    m = re.search(r"(?<![\d.])\d{3,4}", odds)
     if not m:
-        return []
+        return other_ways(odds.lower())
     n = int(m.group())
     a, b = divmod(n, 100)
     ways = [str(n), f"{a} {b:02d}"]
@@ -383,16 +420,36 @@ def said_ways(odds: str) -> List[str]:
     return ways
 
 
+def other_ways(odds: str) -> List[str]:
+    """The same for Australian and British prices: 1.85, 6/4 and evens."""
+    if m := re.search(r"(\d{1,2})\s*(?:/|to)\s*(\d{1,2})", odds):
+        a, b = m.groups()
+        return [f"{x}{mid}{y}" for x, y in ((a, b), (two(int(a)), two(int(b)))) for mid in (" ", " to ")]
+    if m := re.search(r"(\d{1,2})\.(\d{1,2})(?!\d)", odds):
+        whole, part, cents = m[1], m[2], m[2].ljust(2, "0")
+        n, spoken = two(int(whole)), " ".join(ONES[int(c)] for c in part)
+        ways = [f"{w} point {p}" for w in (whole, n) for p in (part, spoken)] + [f"{whole} {part}", f"{whole} {cents}", whole + cents]
+        if int(cents) == 0:
+            return ways + [f"{w} dollars" for w in (whole, n)] + ([*EVEN, "double"] if whole == "2" else [])
+        said = two(int(cents)) if int(cents) > 9 else f"oh {ONES[int(cents)]}"
+        return ways + [f"{w}{mid}{c}" for w in (whole, n) for c in (cents, said) for mid in (" ", " dollar ", " dollars ", " dollars and ")] \
+            + ([f"a dollar {said}", f"a dollar {cents}"] if whole == "1" else [])
+    return EVEN if "even" in odds else []
+
+
 def find_words(quote: str, lines: List[Tuple[float, str]], near: float) -> Tuple[float, float]:
     """(how well the quote matches, where it really is). Stops the AI making things up."""
     q = words(quote)
     if len(q) < 3:
         return 0.0, near
     flat = [(w, s) for s, t in lines for w in words(t)]
-    best, where = 0.0, near
+    best, where, mine = 0.0, near, set(q)
+    hits = [0, *accumulate(w in mine for w, _ in flat)]
     for i in range(max(1, len(flat) - len(q) + 1)):
+        if hits[min(i + len(q), len(flat))] - hits[i] < len(mine) * 0.5:      # a quick look first: a live stream runs for hours
+            continue
         window = [w for w, _ in flat[i:i + len(q)]]
-        if len(set(window) & set(q)) < len(set(q)) * 0.5:
+        if len(mine.intersection(window)) < len(mine) * 0.5:
             continue
         r = SequenceMatcher(None, q, window, autojunk=False).ratio()
         if r > best or (r == best and abs(flat[i][1] - near) < abs(where - near)):
@@ -400,15 +457,21 @@ def find_words(quote: str, lines: List[Tuple[float, str]], near: float) -> Tuple
     return best, where
 
 
+@lru_cache(maxsize=50000)
+def named(heard: str, names: Tuple[str, ...]) -> str:
+    """The fighter a caption clearly names, or nothing. The same words come up all the time, so it's worked out once."""
+    m = match(heard, names, nicknames=NICKNAMES)
+    return m.fighter if m.status == "sure" and m.score >= 0.88 else ""
+
+
 def fight_near(sec: float, v: Video, card: Event) -> Tuple[str, ...]:
     """Which bout they're on around that moment, from the names heard clearly nearby."""
-    names, hits = [x for f in card.fights for x in f], {}
+    names, hits = tuple(x for f in card.fights for x in f), {}
     near = [w for s, t in v.lines if abs(s - sec) <= 90 for w in words(t) if len(w) > 3 or w in NICKNAMES]
     for i, w in enumerate(near):
         for heard in (w, " ".join(near[i:i + 2])):
-            m = match(heard, names, nicknames=NICKNAMES)
-            if m.status == "sure" and m.score >= 0.88:
-                f = next(f for f in card.fights if m.fighter in f)
+            if who := named(heard, names):
+                f = next(f for f in card.fights if who in f)
                 hits[f] = hits.get(f, 0) + 1
     return max(hits, key=hits.get) if hits else ()
 
@@ -619,10 +682,11 @@ def run(items: List[dict], start: dt.date, end: dt.date, ai: Ai,
                 gone.append(ex)
                 break
             except (ValueError, TypeError, AttributeError, KeyError) as ex:
-                if plain_json:
+                if plain_json or ai.online and isinstance(ex, NoAnswer):      # an online AI's no is a no, and asking again costs
                     trouble[v.id] = str(ex) if isinstance(ex, NoAnswer) else \
                         "The AI's notes for this one couldn't be read. Try another model."
                     log(f"  {trouble[v.id]}")
+                    break
     if gone and not notes and not any(answers.values()):      # nothing to show, so say it in a pop-up
         raise gone[0]
     if stop() and not notes and not any(answers.values()):
@@ -639,8 +703,9 @@ def run(items: List[dict], start: dt.date, end: dt.date, ai: Ai,
 def all_pages() -> List[dict]:
     """Deleted ones too, so a page put back from the Recycle Bin is listed again."""
     try:
-        return json.loads((paths.results_dir() / "pages.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        rows = json.loads((paths.results_dir() / "pages.json").read_text(encoding="utf-8"))
+        return [{"made": "", "channels": "", "videos": [], "prompt": "", **r} for r in rows if r["file"]]
+    except (OSError, ValueError, TypeError, KeyError):
         return []
 
 

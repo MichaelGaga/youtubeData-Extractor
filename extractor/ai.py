@@ -164,7 +164,7 @@ def other_base(address: str) -> str:
     a = address.strip().rstrip("/")
     if a and "://" not in a:
         host = re.split(r"[:/]", a)[0]
-        a = ("http://" if "." not in host or re.fullmatch(r"[\d.]+", host) else "https://") + a      # your own network, or the internet
+        a = ("http://" if "." not in host or re.search(r"^[\d.]+$|\.(local|lan|home|internal)$", host) else "https://") + a      # your own network, or the internet
     a = re.sub(r"/(chat/completions|completions|models)$", "", a)
     return a + "/v1" if a and a.count("/") == 2 else a
 
