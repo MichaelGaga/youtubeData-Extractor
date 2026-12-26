@@ -28,6 +28,19 @@ PLACES = {
     "claude": {"name": "Claude", "how": "claude", "base": "https://api.anthropic.com/v1",
                "keys": "https://platform.claude.com/settings/keys", "hint": "Paid. Each video is billed to your Claude Console account.",
                "skip": ""},
+    "mistral": {"name": "Mistral", "how": "openai", "base": "https://api.mistral.ai/v1", "keys": "https://console.mistral.ai/api-keys",
+                "hint": "Each video counts towards your Mistral plan.", "skip": "embed|ocr|moderation|voxtral"},
+    "deepseek": {"name": "DeepSeek", "how": "openai", "base": "https://api.deepseek.com", "keys": "https://platform.deepseek.com/api_keys",
+                 "hint": "Paid. Each video comes off your DeepSeek balance.", "skip": ""},
+    "grok": {"name": "Grok (xAI)", "how": "openai", "base": "https://api.grok.com/v1", "keys": "https://console.x.ai/team/default/api-keys",
+             "hint": "Paid. Each video is billed to your xAI account.", "skip": "image|imagine|video|voice|embedding"},
+    "together": {"name": "Together AI", "how": "openai", "base": "https://api.together.ai/v1",
+                 "keys": "https://api.together.ai/settings/projects/~current/api-keys", "hint": "Paid. Many open models with one key.",
+                 "skip": ""},
+    "cerebras": {"name": "Cerebras", "how": "openai", "base": "https://api.cerebras.ai/v1", "keys": "https://cloud.cerebras.ai",
+                 "hint": "Very fast, with a few open models.", "skip": ""},
+    "other": {"name": "Other (any address)", "how": "openai", "skip": "embed",
+              "hint": "For LM Studio and most other AIs. Leave the key empty if it needs none."},
 }
 
 
@@ -36,12 +49,16 @@ class Ai:
     """One AI, ready to ask."""
     place: str = "ollama"
     model: str = ""
-    address: str = ""           # Ollama only
+    address: str = ""           # Ollama and other
     key: str = ""               # everything else
 
     @property
     def name(self) -> str:
-        return PLACES[self.place]["name"]
+        return re.sub(r"^\w+://|/.*", "", self.base) or "That AI" if self.place == "other" else PLACES[self.place]["name"]
+
+    @property
+    def base(self) -> str:
+        return other_base(self.address) if self.place == "other" else PLACES[self.place]["base"]
 
     @property
     def online(self) -> bool:
@@ -142,8 +159,20 @@ def ask_ollama(address: str, model: str, system: str, user: str, shape: Optional
 
 
 # ---- online ----------------------------------------------------------------------------------
+def other_base(address: str) -> str:
+    """What you typed for Other, as an address to ask: "localhost:1234" is http://localhost:1234/v1."""
+    a = address.strip().rstrip("/")
+    if a and "://" not in a:
+        host = re.split(r"[:/]", a)[0]
+        a = ("http://" if "." not in host or re.fullmatch(r"[\d.]+", host) else "https://") + a      # your own network, or the internet
+    a = re.sub(r"/(chat/completions|completions|models)$", "", a)
+    return a + "/v1" if a and a.count("/") == 2 else a
+
+
 def headers(ai: Ai) -> dict:
     key = "".join(ai.key.split())
+    if ai.place == "other" and not key:
+        return {}
     if not key or not key.isascii():
         raise AiGone(f"Paste your {ai.name} key first." if not key else f"That doesn't look like a {ai.name} key. Copy it again.")
     if PLACES[ai.place]["how"] == "claude":
@@ -155,7 +184,7 @@ def call(ai: Ai, path: str, body: Optional[dict] = None) -> dict:
     """One request. Sits out a short per-minute limit, and turns every failure into plain words without the key in it."""
     for go in range(3):
         try:
-            r = requests.request("POST" if body else "GET", PLACES[ai.place]["base"] + path, headers=headers(ai), json=body,
+            r = requests.request("POST" if body else "GET", ai.base + path, headers=headers(ai), json=body,
                                  timeout=(15, 600))
         except requests.RequestException as ex:
             raise AiGone(f"Couldn't reach {ai.name} ({ex.__class__.__name__}). Check your internet and try again.") from None
@@ -170,13 +199,16 @@ def call(ai: Ai, path: str, body: Optional[dict] = None) -> dict:
         got = r.json()
     except ValueError:
         got = {}
-    if isinstance(got, list):                    # Gemini wraps its errors in a list
-        got = got[0] if got and isinstance(got[0], dict) else {}
+    if isinstance(got, list):                    # Gemini wraps its errors in a list, Together sends its models as one
+        got = got[0] if r.status_code >= 400 and got and isinstance(got[0], dict) else {"data": got}
+    if not isinstance(got, dict):
+        got = {}
     wrong = got.get("error")
     if r.status_code < 400 and not wrong:
         return got
-    said = (wrong.get("message") if isinstance(wrong, dict) else wrong) or f"error {r.status_code}"
-    said = " ".join(str(said).replace("".join(ai.key.split()), "(your key)").split())[:300]     # some repeat it back
+    said = (wrong.get("message") if isinstance(wrong, dict) else wrong) or got.get("message") or got.get("detail") or f"error {r.status_code}"
+    key = "".join(ai.key.split())
+    said = " ".join((str(said).replace(key, "(your key)") if key else str(said)).split())[:300]     # some repeat it back
     if r.status_code in (401, 403) or "api key" in said.lower():
         raise AiGone(f"{ai.name} didn't accept your key. It said: {said}")
     if r.status_code == 402:
@@ -201,7 +233,11 @@ def ask_online(ai: Ai, system: str, user: str) -> str:
                 body["max_tokens"] = ANSWER_ROOM
             first = (call(ai, "/chat/completions", body).get("choices") or [{}])[0]
             text, end = (first.get("message") or {}).get("content") or "", first.get("finish_reason")
-        if end in ("length", "max_tokens"):
+            if isinstance(text, list):           # Mistral's thinking models answer in pieces
+                text = "".join(str(t.get("text") or "") for t in text if isinstance(t, dict) and t.get("type") == "text")
+        if end in ("error", "aborted", "insufficient_system_resource"):
+            raise NoAnswer(f"{ai.name} stopped halfway. Try again, or try another model.")
+        if end in ("length", "max_tokens", "model_length"):
             raise NoAnswer("The AI ran out of room before it finished. Try another model.")
         if end in ("refusal", "content_filter"):
             raise NoAnswer(f"{ai.name} wouldn't answer this one. Try another model.")
@@ -210,15 +246,20 @@ def ask_online(ai: Ai, system: str, user: str) -> str:
     raise NoAnswer("The AI gave an empty answer, twice. Try again, or try another model.")
 
 
+NOT_WRITERS = ("image", "embedding", "moderation", "rerank", "audio", "video", "transcribe")       # how Together sorts its models
+
+
 def online_models(ai: Ai) -> List[str]:
     got = call(ai, "/models?limit=1000" if ai.place == "claude" else "/models").get("data") or []
     skip = PLACES[ai.place]["skip"]
     names = []
     for m in got:
         makes = (m.get("architecture") or {}).get("output_modalities") or ["text"]
+        writes = (m.get("capabilities") or {}).get("completion_chat", True) if isinstance(m.get("capabilities"), dict) else True
         name = str(m.get("id", "")).removeprefix("models/")
-        if name and "text" in makes and not (skip and re.search(skip, name)):
+        if name and "text" in makes and writes and m.get("type") not in NOT_WRITERS and not (skip and re.search(skip, name)):
             names.append(name)
+    names = list(dict.fromkeys(names))
     if ai.place == "openrouter":
         return sorted(names, key=lambda n: (not n.endswith(":free"), n))
     return names if ai.place == "claude" else sorted(names, reverse=True)       # newest near the top

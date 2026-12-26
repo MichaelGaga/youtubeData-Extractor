@@ -17,6 +17,7 @@ class Settings:
     notes_too: bool = True
     address: str = "localhost"
     model: str = ""                                        # on Ollama
+    other_address: str = ""                                # for "other"
     place: str = "ollama"                                  # which AI: see ai.PLACES
     keys: dict = field(default_factory=dict)               # locked API keys, by place
     online_models: dict = field(default_factory=dict)      # the model last used at each place
@@ -26,12 +27,14 @@ class Settings:
         """What you last used there, ready to ask."""
         if place == "ollama":
             return Ai(place, self.model, address=self.address)
-        return Ai(place, self.online_models.get(place, ""), key=secret.unlock(self.keys.get(place, "")))
+        return Ai(place, self.online_models.get(place, ""), self.other_address if place == "other" else "", key=secret.unlock(self.keys.get(place, "")))
 
     def remember(self, ai: Ai) -> None:
         if not ai.online:
             self.address, self.model = ai.address, ai.model
             return
+        if ai.place == "other":
+            self.other_address = ai.address
         self.online_models = {**self.online_models, ai.place: ai.model}
         self.keys = {k: v for k, v in self.keys.items() if k != ai.place}
         if ai.key:

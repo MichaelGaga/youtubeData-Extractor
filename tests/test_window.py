@@ -22,6 +22,10 @@ def wait(qt, ready):
     qt.processEvents()
 
 
+def fill(p, n, **more):
+    p.fill({str(i): {"id": str(i), "title": f"Video {i}", "seconds": 60, "live": bool(i % 2), "on": False, "about": "", **more} for i in range(n)})
+
+
 def click(w):
     QTest.mouseClick(w, Qt.LeftButton)
 
@@ -254,6 +258,42 @@ def test_ollama_off_says_so(qt, win, monkeypatch):
     assert win.told[0][0] == "Couldn't reach Ollama"
 
 
+def test_the_ai_boxes_never_overlap(qt, win):
+    p = win.pull
+    win.resize(1080, 660)                        # as small as it goes
+    for place in ais.PLACES:
+        p.place.setCurrentIndex(p.place.findData(place))
+        qt.processEvents()
+        shown = [w for w in (p.prompt, p.notes_too, p.place, p.site, p.address, p.hint, p.model, p.read, p.log) if w.isVisible()]
+        spots = [w.mapTo(win, w.rect().topLeft()).y() for w in shown]
+        for w, y, below in zip(shown, spots, spots[1:] + [win.height()]):
+            assert y + w.height() <= below, (place, w)
+
+
+def test_any_other_ai_by_its_address(qt, win, monkeypatch):
+    asked = []
+    monkeypatch.setattr(ais, "online_models", lambda one: asked.append(one) or ["local-model"])
+    p = win.pull
+    p.place.setCurrentIndex(p.place.findData("other"))
+    assert p.site.isVisible() and p.key_row.isVisible() and not p.key_page.isVisible()
+    p.find_models()
+    fill(p, 1, on=True)
+    click(p.read)
+    assert [t[1] for t in win.told] == ["Type that AI's address first, like localhost:1234."] * 2 and not asked
+    p.site.setText("localhost:1234")             # no key needed
+    p.find_models()
+    wait(qt, lambda: p.model.count())
+    assert p.model.currentText() == "local-model"      # the only one, so there is nothing to choose
+    monkeypatch.setattr(engine, "run", lambda items, a, b, one, *_: asked.append(one) or (_ for _ in ()).throw(RuntimeError("enough")))
+    click(p.read)
+    wait(qt, lambda: not p.busy)
+    assert asked == [ais.Ai("other", "", "localhost:1234"), ais.Ai("other", "local-model", "localhost:1234")]
+    p.place.setCurrentIndex(p.place.findData("mistral"))
+    assert not p.site.isVisible() and p.chosen() == ais.Ai("mistral")
+    p.place.setCurrentIndex(p.place.findData("other"))
+    assert p.chosen() == asked[1] and config.load().other_address == "localhost:1234"
+
+
 def test_nothing_is_cut_off_on_a_small_laptop(qt, win):
     win.resize(1366, 700)
     qt.processEvents()
@@ -281,10 +321,6 @@ def test_first_open_picks_up_the_test_versions_settings(home):
     s.links = "@new"
     s.save()
     assert config.load().links == "@new" and paths.config_path().exists()
-
-
-def fill(p, n, **more):
-    p.fill({str(i): {"id": str(i), "title": f"Video {i}", "seconds": 60, "live": bool(i % 2), "on": False, "about": "", **more} for i in range(n)})
 
 
 def test_every_check_before_reading(qt, win, monkeypatch):
@@ -380,14 +416,17 @@ def test_looking_for_models_that_arent_there(qt, win, monkeypatch):
 
 
 def test_a_page_deleted_while_reading_another_is_skipped(qt, win):
+    reader = win.results.reader
     a, b, c = (paths.results_dir() / f"{n}.html" for n in "abc")
     for f in (a, b, c):
         f.write_text(f"page {f.stem}", encoding="utf-8")
-        win.open_page(f)
+        reader.open(f)
     b.unlink()
-    reader = win.results.reader
     reader.back()
     assert "page a" in reader.toPlainText() and len(reader.trail) == 1
+    win.open_page(c)                             # a page just finished while an old one was open
+    click(win.results.back)
+    assert win.results.table.isVisible() and not reader.trail
 
 
 def test_pop_ups_show_text_as_it_is_and_esc_never_says_yes(qt, win):

@@ -1,0 +1,59 @@
+name: Fresh YouTube reader
+
+# Every Monday, 3:17 AM in Brisbane. When a newer YouTube reader (yt-dlp) is out: runs the tests with it, raises the app's
+# version and starts the normal build, which tests it again on Windows before it replaces the Latest release.
+# When anything fails, the release stays as it is.
+on:
+  schedule:
+    - cron: "17 17 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Look for a newer reader
+        id: look
+        run: |
+          new=$(python tools/fresh_reader.py)
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+          echo "${new:-Already the newest. Nothing to do.}"
+
+      - name: Test the app with it
+        if: steps.look.outputs.new
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1 > /dev/null
+          python -m pip install -q -r requirements.txt pytest pillow
+          python -m pytest -q
+
+      - name: Save it and start the build
+        if: steps.look.outputs.new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW: ${{ steps.look.outputs.new }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add requirements.txt extractor/__init__.py release-notes
+          git commit -m "$NEW: a newer YouTube reader"
+          git push
+          gh workflow run build-exe.yml --ref main
+
+      # GitHub switches a timer off after 60 quiet days. This starts the count again.
+      - name: Keep the timer on
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable fresh-reader.yml

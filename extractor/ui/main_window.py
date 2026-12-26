@@ -6,8 +6,8 @@ import threading
 from PySide6.QtCore import QDate, QFile, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QCompleter, QDateEdit, QFrame, QHBoxLayout, QLabel,
-                               QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QStackedWidget,
-                               QTableWidgetItem, QVBoxLayout, QWidget)
+                               QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QSizePolicy,
+                               QStackedWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, __version__, ai, config, engine, paths, prompts
 from .guide import Guide
@@ -105,7 +105,7 @@ class PullPage(QWidget):
         row.addWidget(self.past)
         lay.addLayout(row)
         self.prompt = QPlainTextEdit(s.prompt)
-        self.prompt.setMinimumHeight(110)
+        self.prompt.setMinimumHeight(76)
         self.prompt.setTabChangesFocus(True)
         lay.addWidget(self.prompt, 3)
         self.notes_too = QCheckBox("Also sort picks, results and news by fight")
@@ -113,6 +113,7 @@ class PullPage(QWidget):
         lay.addWidget(self.notes_too)
         lay.addSpacing(6)
         self.ai_box = QWidget()
+        self.ai_box.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)      # never squeezed on a small screen
         box = QVBoxLayout(self.ai_box)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(8)
@@ -122,6 +123,10 @@ class PullPage(QWidget):
             self.place.addItem(about["name"], kind)
         self.place.setCurrentIndex(max(0, self.place.findData(s.place)))
         box.addWidget(self.place)
+        self.site = QLineEdit()                 # the address of any other AI
+        self.site.setPlaceholderText("Address, like localhost:1234 or https://api.example.com/v1")
+        self.site.returnPressed.connect(self.find_models)
+        box.addWidget(self.site)
         row = QHBoxLayout()
         self.address = QLineEdit()              # Ollama's address, or the API key for an online AI
         self.address.returnPressed.connect(self.find_models)
@@ -133,7 +138,8 @@ class PullPage(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         self.hint = label("", "hint")
         row.addWidget(self.hint, 1)
-        row.addWidget(button("Get a key", self.get_key))
+        self.key_page = button("Get a key", self.get_key)
+        row.addWidget(self.key_page)
         box.addWidget(self.key_row)
         self.model = QComboBox()
         self.model.setEditable(True)            # so a long list can be searched by typing
@@ -164,7 +170,7 @@ class PullPage(QWidget):
         self.log = QPlainTextEdit()
         self.log.setObjectName("log")
         self.log.setReadOnly(True)
-        self.log.setMinimumHeight(110)
+        self.log.setMinimumHeight(56)
         lay.addWidget(self.log, 4)
         return side
 
@@ -251,14 +257,20 @@ class PullPage(QWidget):
     def chosen(self) -> ai.Ai:
         """The AI as it is on screen."""
         typed, model = self.address.text().strip(), self.model.currentText().strip()
-        return ai.Ai(self.used, model, **({"address": typed} if self.used == "ollama" else {"key": typed}))
+        if self.used == "ollama":
+            return ai.Ai(self.used, model, typed)
+        return ai.Ai(self.used, model, self.site.text().strip() if self.used == "other" else "", typed)
 
     def show_ai(self) -> None:
         saved = self.win.settings.ai(self.used)
         self.address.setEchoMode(QLineEdit.Password if saved.online else QLineEdit.Normal)
-        self.address.setPlaceholderText(f"Paste your {saved.name} API key" if saved.online else "Address, like 10.0.0.5 or localhost")
+        self.address.setPlaceholderText("Address, like 10.0.0.5 or localhost" if not saved.online else "API key, if it needs one"
+                                        if self.used == "other" else f"Paste your {saved.name} API key")
         self.address.setText(saved.key if saved.online else saved.address)
+        self.site.setVisible(self.used == "other")
+        self.site.setText(saved.address if self.used == "other" else "")
         self.key_row.setVisible(saved.online)
+        self.key_page.setVisible("keys" in ai.PLACES[self.used])
         self.hint.setText(ai.PLACES[self.used].get("hint", ""))
         self.model.clear()
         if saved.model:
@@ -269,7 +281,7 @@ class PullPage(QWidget):
         self.used = self.place.currentData()
         self.show_ai()
         self.keep()
-        if self.address.text():
+        if self.address.text() or self.site.text():
             self.find_models(quiet=True)
 
     def get_key(self) -> None:
@@ -281,7 +293,9 @@ class PullPage(QWidget):
 
     def find_models(self, quiet: bool = False) -> None:
         one = self.chosen()
-        if quiet and one.online and not one.key:
+        if one.place == "other" and not one.address:
+            return None if quiet else self.win.tell("AI", "Type that AI's address first, like localhost:1234.")
+        if quiet and one.online and not one.key and one.place != "other":
             return
 
         def work():
@@ -299,7 +313,7 @@ class PullPage(QWidget):
             now = self.model.currentText()
             self.model.clear()
             self.model.addItems(names)
-            if now in names or place == "ollama":
+            if now in names or place == "ollama" or len(names) == 1:
                 self.model.setCurrentText(now if now in names else names[0])
             else:                                # some cost far more than others, so the choice is yours
                 self.model.setCurrentIndex(-1)
@@ -309,7 +323,8 @@ class PullPage(QWidget):
         elif quiet:
             return
         elif place != "ollama":
-            self.win.tell(ai.PLACES[place]["name"], names or "It answered, but listed no models this app can use.")
+            self.win.tell(ai.PLACES[place]["name"], names or "It answered, but listed no models this app can use.",
+                          "If you know the model's name, you can type it in the box yourself." if place == "other" else "")
         else:
             self.win.tell("Couldn't reach Ollama", "Nothing answered at that address." if names is None else
                           "Ollama answered, but it has no models yet.",
@@ -354,7 +369,9 @@ class PullPage(QWidget):
         one = self.chosen()
         if not items:
             return self.win.tell("Videos", "Tick at least one video in the list first.")
-        if one.online and not one.key:
+        if one.place == "other" and not one.address:
+            return self.win.tell("AI", "Type that AI's address first, like localhost:1234.")
+        if one.online and not one.key and one.place != "other":
             return self.win.tell("AI", f"Paste your {one.name} key first. Get a key opens the page that makes one.")
         if not one.model:
             return self.win.tell("AI", "Press Find models, then pick one." if one.online else
@@ -541,7 +558,7 @@ class MainWindow(QMainWindow):
     def open_page(self, path) -> None:
         """Shows a finished page in the app."""
         try:
-            self.results.reader.open(path)
+            self.results.reader.open(path, fresh=True)
         except OSError:
             self.results.reload()
             self.tell("Page not found", "That page can't be opened. It may have been moved or deleted.")

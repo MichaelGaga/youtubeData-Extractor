@@ -21,7 +21,8 @@ The installer isn't signed, so Windows may say it doesn't recognise it: press **
 An AI to read the transcripts. Pick one of these under **Which AI**:
 
 - **Your own:** [Ollama](https://ollama.com) with a model pulled, on this PC or another one on your network. If it's on another PC, turn on *Expose Ollama to the network* in its settings. Free, and nothing leaves your network.
-- **Online, with your API key:** OpenRouter, Google Gemini, Groq, OpenAI or Claude. **Get a key** opens the page that makes one. The transcript is sent to that service, and it bills your account if the model isn't free. On Windows the key is stored locked to your Windows login.
+- **Online, with your API key:** OpenRouter, Google Gemini, Groq, OpenAI, Claude, Mistral, DeepSeek, Grok, Together AI or Cerebras. **Get a key** opens the page that makes one. The transcript is sent to that service, and it bills your account if the model isn't free. On Windows the key is stored locked to your Windows login.
+- **Anything else:** pick **Other** and type its address, for LM Studio or any service that answers like OpenAI does. The key is optional.
 
 ## Good to know
 
@@ -37,4 +38,4 @@ python run.py
 python -m pytest
 ```
 
-Every push to `main` tests the app, builds it, installs, opens and uninstalls it on a clean Windows PC, then replaces the Latest release. The *Full run* workflow goes further: it uses the installed app with real clicks, a real channel and a small real model. Start it by hand, or push to a `full-run/` branch. Raise `__version__` in `extractor/__init__.py` each time, or installed copies won't see the update.
+Every push to `main` tests the app, builds it, installs, opens and uninstalls it on a clean Windows PC, then replaces the Latest release. The *Full run* workflow goes further: it uses the installed app with real clicks, a real channel and a small real model. Start it by hand, or push to a `full-run/` branch. Every Monday, *Fresh YouTube reader* looks for a newer yt-dlp, tests the app with it and releases it by itself. Raise `__version__` in `extractor/__init__.py` each time, or installed copies won't see the update.
