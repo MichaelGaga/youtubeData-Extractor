@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from extractor import ai as ais, engine
+from extractor import ai as ais, engine, paths
 from extractor.ai import Ai
 from extractor.namematch import match
 
@@ -179,3 +179,135 @@ def test_names_heard_wrong_still_find_the_fighter():
 
 def test_prices_as_people_say_them():
     assert "two oh five" in engine.said_ways("+205") and "one fifteen" in engine.said_ways("-115")
+
+
+@pytest.mark.parametrize("odd", [
+    {"kind": None}, {"stake": 2}, {"odds": -110}, {"sec": "1:15"}, {"sec": float("nan")}, {"sec": -5}, {"fighter": None}, {"words": None}, {"reason": ["a"]}])
+def test_a_note_with_odd_parts_never_costs_you_the_page(ai, monkeypatch, odd):
+    monkeypatch.setattr(engine, "read_video", lambda *_: video(text=[(30.0, "i like prates to win this one easy")]))
+    whole = note("Prates", "pick", "to win", "", "", "i like prates to win this one", 30)
+    bad = {k: v for k, v in {**whole, **odd}.items() if v is not None}
+    ai(lambda *_: json.dumps({"notes": [bad, "not a note"]}))
+    page, counts = engine.run([{"id": "vid", "title": "t"}], *DAYS, Ai(model="m"))
+    assert counts["notes"] == 1 and "to win" in page.read_text(encoding="utf-8")
+
+
+def test_notes_nobody_can_read_are_said_so(ai, monkeypatch):
+    monkeypatch.setattr(engine, "read_video", lambda *_: video())
+    ai(lambda *_: "no idea")
+    page, _ = engine.run([{"id": "vid", "title": "t"}], *DAYS, Ai(model="m"))
+    assert "Try another model" in page.read_text(encoding="utf-8")
+
+
+def test_the_same_bet_twice_is_one_note():
+    v = video(text=[(30.0, "x")])
+    one = {"video": v, "fight": None, "fighter": "Prates", "kind": "pick", "sec": 30, "doubts": ["odd"]}
+    kept = engine.tidy([one, {**one, "sec": 60, "doubts": []}, {**one, "sec": 400}, {**one, "kind": "lean"}])
+    assert [(n["sec"], n["kind"], n["doubts"]) for n in kept] == [(30, "lean", ["odd"]), (60, "pick", []), (400, "pick", ["odd"])]
+
+
+def test_numbered_lists_keep_their_numbers():
+    page = engine.answer_html("## Ranking\n1. Prates\n2. Morales\nwhy\n3) Page\n- also\n#1 pick is Prates\n---", video())
+    assert page == ("<h4>Ranking</h4><ol start=1><li>Prates</li><li>Morales</li></ol><p>why</p><ol start=3><li>Page</li></ol>"
+                    "<ul><li>also</li></ul><p>#1 pick is Prates</p>")
+
+
+@pytest.mark.parametrize("odds,heard", [("-250", "minus two to fifty"), ("+100", "even"), ("+1000", "one thousand"), ("-300", "three hundred"),
+                                        ("-120", "one twenty"), ("+118", "one eighteen"), ("+1150", "eleven fifty")])
+def test_more_prices_as_people_say_them(odds, heard):
+    assert any(way in heard for way in engine.said_ways(odds))
+
+
+def test_no_price_has_no_way_to_say_it():
+    assert engine.said_ways("evens") == []
+
+
+def test_a_half_heard_name_is_settled_by_the_fight_being_talked_about():
+    card = engine.Event("UFC", dt.date(2026, 3, 21), [("Bruno Silva", "Marco Reyes"), ("Danny Silva", "Kurt Holobaugh")])
+    v = video(text=[(0.0, "bruno silva looked great"), (500.0, "now holobaugh is the next one"), (505.0, "and i like silva by decision there")])
+    got = engine.check_note(note("Silva", "pick", "by decision", "", "", "i like silva by decision there", 505), v, card)
+    assert got["fight"] == ("Danny Silva", "Kurt Holobaugh")
+
+
+@pytest.mark.parametrize("after,says", [(0, "before any video"), (1, "before the AI had an answer")])
+def test_stopping_early_says_so_and_makes_no_empty_page(ai, monkeypatch, after, says):
+    monkeypatch.setattr(engine, "read_video", lambda *_: video())
+    asked = ai(lambda *_: "Fine")
+    looks = []
+
+    def stop():
+        looks.append(1)
+        return len(looks) > after
+    with pytest.raises(RuntimeError, match=says):
+        engine.run([{"id": "vid", "title": "t"}], *DAYS, Ai(model="m"), stop=stop, prompt="Sum up")
+    assert not asked and engine.past_pages() == []
+
+
+def test_stopping_between_the_prompt_and_the_notes_keeps_the_answer(ai, monkeypatch):
+    monkeypatch.setattr(engine, "read_video", lambda *_: video())
+    asked = ai(lambda *_: "Prates wins")
+    page, _ = engine.run([{"id": "vid", "title": "t"}], *DAYS, Ai(model="m"), stop=lambda: bool(asked), prompt="Who?")
+    text = page.read_text(encoding="utf-8")
+    assert len(asked) == 1 and "Prates wins" in text and "You stopped before the AI finished" in text
+
+
+@pytest.mark.parametrize("typed,address", [("localhost", "http://localhost:11434"), (" 10.0.0.5:9000/ ", "http://10.0.0.5:9000"),
+                                           ("http://pc", "http://pc:11434"), ("https://pc:1/", "https://pc:1"), ("", "")])
+def test_ollama_addresses(typed, address):
+    assert ais.ollama_base(typed) == address
+
+
+@pytest.mark.parametrize("answer,says", [
+    ({"error": "model 'm' not found"}, "model 'm' not found"), ({"error": "needs more system memory (12 GiB)"}, "more system memory"), (None, "error 500")])
+def test_what_ollama_says_is_passed_on(monkeypatch, answer, says):
+    class Refused:
+        status_code = 500
+
+        def raise_for_status(self):
+            raise ais.requests.HTTPError(response=self)
+
+        def json(self):
+            if answer is None:
+                raise ValueError
+            return answer
+    monkeypatch.setattr(ais.requests, "post", lambda *_, **__: Refused())
+    with pytest.raises(ais.AiGone, match="Ollama couldn't run m") as ex:
+        ais.chat(Ai(model="m"), "rules", "talk")
+    assert says in str(ex.value)
+
+
+def test_ollama_answering_nonsense_is_not_a_crash(monkeypatch):
+    class Page:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            raise ValueError("not json")
+    monkeypatch.setattr(ais.requests, "post", lambda *_, **__: Page())
+    with pytest.raises(ais.AiGone, match="didn't answer"):
+        ais.chat(Ai(model="m"), "rules", "talk")
+
+
+def test_files_are_saved_whole_or_not_at_all(monkeypatch):
+    v = video()
+    engine.remember(paths.results_dir() / "1.html", [v], "one")
+    monkeypatch.setattr(paths.os, "replace", lambda *_: (_ for _ in ()).throw(OSError("power cut")))
+    with pytest.raises(OSError):
+        engine.remember(paths.results_dir() / "2.html", [v], "two")
+    assert [p["prompt"] for p in engine.all_pages()] == ["one"]
+
+    def locked(*_):
+        raise PermissionError
+    monkeypatch.setattr(paths.os, "replace", locked)
+    engine.remember(paths.results_dir() / "3.html", [v], "three")
+    assert [p["prompt"] for p in engine.all_pages()] == ["three", "one"] and not list(paths.results_dir().glob("*.new"))
+
+
+def test_ollama_off_while_sorting_is_said_in_a_pop_up(ai, monkeypatch):
+    monkeypatch.setattr(engine, "read_video", lambda *_: video())
+
+    def off(*_):
+        raise engine.requests.ConnectionError("refused")
+    ai(off)
+    with pytest.raises(ais.AiGone, match="Is the Ollama PC still on"):
+        engine.run([{"id": "vid", "title": "t"}], *DAYS, Ai(model="m"))

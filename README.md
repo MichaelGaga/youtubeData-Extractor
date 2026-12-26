@@ -37,4 +37,4 @@ python run.py
 python -m pytest
 ```
 
-Every push to `main` tests the app, builds it, installs, opens and uninstalls it on a clean Windows PC, then replaces the Latest release. Raise `__version__` in `extractor/__init__.py` each time, or installed copies won't see the update.
+Every push to `main` tests the app, builds it, installs, opens and uninstalls it on a clean Windows PC, then replaces the Latest release. The *Full run* workflow goes further: it uses the installed app with real clicks, a real channel and a small real model. Start it by hand, or push to a `full-run/` branch. Raise `__version__` in `extractor/__init__.py` each time, or installed copies won't see the update.

@@ -341,10 +341,11 @@ class PullPage(QWidget):
         threading.Thread(target=work, daemon=True).start()
 
     def on_found(self, videos: dict, wrong: str) -> None:
+        stopped = self.stopping
         self.set_busy(False)
         self.fill(videos)
         self.say(f"  {len(videos)} videos found.")
-        if not videos:
+        if not videos and not stopped:
             self.win.tell("Nothing found", wrong or "No videos in those dates. Try going back further.")
 
     def read_videos(self) -> None:
@@ -553,6 +554,7 @@ class MainWindow(QMainWindow):
 
     def tell(self, title: str, text: str, more: str = "") -> None:
         m = QMessageBox(QMessageBox.Information, title, text, QMessageBox.Ok, QApplication.activeModalWidget() or self)
+        m.setTextFormat(Qt.PlainText)       # what went wrong can hold anything
         m.setInformativeText(more)
         m.exec()
 

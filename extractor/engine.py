@@ -51,13 +51,26 @@ class Video:
 def _ydl(**more):
     import yt_dlp
 
+    heard = []                           # with no video to play, YouTube's reason only comes as a warning
+
     class Quiet:
         def debug(self, m): pass
-        info = warning = error = debug
+        def warning(self, m): heard.append(m)
+        info = error = debug
     if paths.deno().exists():
         more["js_runtimes"] = {"deno": {"path": str(paths.deno())}}
-    return yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "logger": Quiet(), "skip_download": True,
-                             "ignore_no_formats_error": True, "sleep_interval_requests": 1, **more})
+    y = yt_dlp.YoutubeDL({"quiet": True, "logger": Quiet(), "skip_download": True,
+                          "ignore_no_formats_error": True, "sleep_interval_requests": 1, **more})
+    y.heard = heard
+    return y
+
+
+def turned_away(heard: List[str]) -> str:
+    """Why YouTube gave neither video nor captions."""
+    why = next((h for h in reversed(heard) if "sign in" in h.lower()), heard[-1] if heard else "YouTube gave nothing for this video")
+    if "not a bot" in why:
+        return "YouTube is turning this PC away for now. Pull fewer videos at a time, and try again in a few hours."
+    return clean(re.sub(r"^\[\w+\] [\w-]+: ", "", why))
 
 
 def channel_base(link: str) -> str:
@@ -71,7 +84,7 @@ def channel_base(link: str) -> str:
 
 def list_videos(link: str, start: dt.date, end: dt.date, log: Callable = print) -> List[dict]:
     """Uploads and finished live streams that could fall in the dates. YouTube's list only
-    gives rough dates ("2 weeks ago"), so this keeps a margin; the exact date is checked later."""
+    gives rough dates ("2 weeks ago"), so this keeps a margin. You tick the ones you want."""
     today, found, reached = dt.date.today(), {}, 0
     for tab in ("videos", "streams"):
         opts = {"extract_flat": True, "playlistend": 150,
@@ -84,7 +97,7 @@ def list_videos(link: str, start: dt.date, end: dt.date, log: Callable = print) 
             why = clean(e)
             log("  No live streams on this channel." if "does not have a" in why else f"  {tab}: {why}")
             continue
-        for v in info.get("entries") or []:
+        for v in filter(None, info.get("entries") or []):
             day = None
             if v.get("live_status") in ("is_live", "is_upcoming") or not v.get("id"):
                 continue
@@ -128,10 +141,11 @@ def read_json3(raw: str) -> List[Tuple[float, str]]:
 
 def read_video(v: dict, log: Callable = print) -> Video:
     saved = paths.results_dir() / "transcripts" / f"{v['id']}.json"
-    if saved.exists():
+    try:
         d = json.loads(saved.read_text(encoding="utf-8"))
-        d["day"] = dt.date.fromisoformat(d["day"])
-        return Video(**d)
+        return Video(**{**d, "day": dt.date.fromisoformat(d["day"])})
+    except (OSError, ValueError, TypeError, KeyError):       # not saved yet, or the file is damaged
+        pass
     with _ydl() as y:
         info = y.extract_info(f"https://www.youtube.com/watch?v={v['id']}", download=False)
         stamp = info.get("release_timestamp") or info.get("timestamp")
@@ -144,9 +158,11 @@ def read_video(v: dict, log: Callable = print) -> Video:
             got.lines = read_json3(y.urlopen(link).read().decode("utf-8"))
             if not got.lines:
                 got.captions = "none"
+        elif not info.get("formats"):            # not "no captions": the video itself wasn't handed over
+            raise RuntimeError(turned_away(y.heard))
     if got.lines:                                 # no captions yet? look again next time
         saved.parent.mkdir(parents=True, exist_ok=True)
-        saved.write_text(json.dumps({**asdict(got), "day": day.isoformat()}), encoding="utf-8")
+        paths.write(saved, json.dumps({**asdict(got), "day": day.isoformat()}))
     return got
 
 
@@ -200,7 +216,7 @@ def event_for(v: Video, events: List[Event]) -> Event:
     """What this video is about. A UFC card if the title's fight is on one, else the fight in the
     title, else no fixed card at all: the AI then names the fighters itself."""
     near = sorted(events, key=lambda e: abs((e.day - v.day).days))
-    surname = lambda n: plain(n).split()[-1]                                     # noqa: E731
+    surname = lambda n: (plain(n) or n).split()[-1]                                     # noqa: E731
     pairs = fights_in(v.title)
     for a, b in pairs:
         for e in near:
@@ -313,22 +329,24 @@ def answer_html(text: str, v: Video) -> str:
         times = [int(x) for x in re.findall(r"\d+", m.group(1))]
         return " ".join(f"<a href='https://www.youtube.com/watch?v={html.escape(v.id)}&t={t}s'>{clock(t)}</a>"
                         for t in times if t <= max(v.seconds, v.lines[-1][0]))
-    out, inside = [], False
+    out, inside = [], ""
     for line in text.splitlines():
         t = html.escape(line.strip(), quote=False).replace("【", "[").replace("】", "]")     # gpt-oss likes 【75】
         t = re.sub(r"\[(\d+(?:\]?\s*[,;\-\u2010-\u2014]\s*\[?\d+)*)\]", link, t)
         t = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", t)
-        bullet = re.match(r"(?:[-*•]|\d+[.)])\s+(.*)", t)
-        if inside and not bullet:
-            out.append("</ul>")
-        if bullet:
-            out.append(("" if inside else "<ul>") + f"<li>{bullet.group(1)}</li>")
-        elif t.startswith("#"):
+        item = re.match(r"(?:[-*•]|(\d+)[.)])\s+(.*)", t)
+        kind = "" if not item else "ol" if item[1] else "ul"
+        if inside and kind != inside:
+            out.append(f"</{inside}>")
+        if item:
+            begin = "" if kind == inside else f"<ol start={int(item[1])}>" if item[1] else "<ul>"
+            out.append(f"{begin}<li>{item[2]}</li>")
+        elif re.match(r"#+\s", t):
             out.append(f"<h4>{t.lstrip('# ')}</h4>")
         elif t and set(t) != {"-"}:
             out.append(f"<p>{t}</p>")
-        inside = bool(bullet)
-    return "".join(out) + ("</ul>" if inside else "")
+        inside = kind
+    return "".join(out) + (f"</{inside}>" if inside else "")
 
 
 # ---- checking the AI against the captions -------------------------------------------------
@@ -395,26 +413,35 @@ def fight_near(sec: float, v: Video, card: Event) -> Tuple[str, ...]:
     return max(hits, key=hits.get) if hits else ()
 
 
+def tidy_note(n: dict) -> dict:
+    """An online AI can leave a part out, or send a number where words belong."""
+    words_only = {k: str(n[k]).strip() if n.get(k) is not None else "" for k in ("fighter", "bet", "odds", "stake", "who", "reason", "words")}
+    try:
+        sec = float(n.get("sec") or 0)
+    except (TypeError, ValueError):              # "1:15", for one. The words are looked up anyway
+        sec = 0.0
+    return {**words_only, "kind": str(n.get("kind") or "opinion"), "sec": sec if 0 <= sec < 1e6 else 0.0}
+
+
 def check_note(n: dict, v: Video, card: Event) -> dict:
+    n = tidy_note(n)
     names = [x for f in card.fights for x in f]
-    got, where = find_words(str(n.get("words", "")), v.lines, float(n.get("sec") or 0))
-    m = match(str(n.get("fighter", "")), names, nicknames=NICKNAMES)
+    got, where = find_words(n["words"], v.lines, n["sec"])
+    m = match(n["fighter"], names, nicknames=NICKNAMES)
     if m.status == "check":
-        m = match(str(n.get("fighter", "")), names, section=fight_near(where, v, card), nicknames=NICKNAMES)
+        m = match(n["fighter"], names, section=fight_near(where, v, card), nicknames=NICKNAMES)
     fight = next((f for f in card.fights if m.fighter in f), None)
     doubts = []
     if got < 0.8:
         doubts.append("couldn't find these words in the video")
     if m.status == "check":
-        doubts.append(f"not sure who \"{n.get('fighter', '')}\" is")
-    odds = str(n.get("odds") or "").strip()
+        doubts.append(f"not sure who \"{n['fighter']}\" is")
+    odds = n["odds"]
     if odds:
         around = " " + " ".join(w for s, t in v.lines if abs(s - where) <= 90 for w in words(t)) + " "
         if not any(f" {w} " in around for w in said_ways(odds)):
             doubts.append(f"price {odds} wasn't heard near here")
-    return {**n, "odds": odds, "sec": where, "fighter": m.fighter or str(n.get("fighter", "")), "fight": fight,
-            "event": card.name,
-            "doubts": doubts, "video": v}
+    return {**n, "sec": where, "fighter": m.fighter or n["fighter"], "fight": fight, "event": card.name, "doubts": doubts, "video": v}
 
 
 def tidy(notes: List[dict]) -> List[dict]:
@@ -545,6 +572,8 @@ def run(items: List[dict], start: dt.date, end: dt.date, ai: Ai,
             continue
         videos.append(v)
         log(f"  {nice_date(v.day)}, {captions[v.captions]} captions, {clock(v.seconds)}")
+    if not videos and stop():
+        raise RuntimeError("You stopped it before any video was read.")
     if not videos:
         raise RuntimeError("None of the ticked videos could be read. The box on the right says why.")
     log("Getting the fight cards...")
@@ -596,6 +625,8 @@ def run(items: List[dict], start: dt.date, end: dt.date, ai: Ai,
                     log(f"  {trouble[v.id]}")
     if gone and not notes and not any(answers.values()):      # nothing to show, so say it in a pop-up
         raise gone[0]
+    if stop() and not notes and not any(answers.values()):
+        raise RuntimeError("You stopped it before the AI had an answer. The transcripts are saved, so the next go is quicker.")
     notes = tidy(notes)
     counts = {"videos": len(videos), "captions": sum(bool(v.lines) for v in videos), "notes": len(notes),
               "to check": sum(bool(n["doubts"]) for n in notes)}
@@ -623,4 +654,4 @@ def remember(page: Path, videos: List[Video], prompt: str, model: str = "") -> N
     row = {"file": page.name, "made": f"{nice_date(now.date())}, {now:%I:%M %p}".replace(", 0", ", "),
            "channels": ", ".join(dict.fromkeys(v.channel for v in videos)),
            "videos": [v.title for v in videos], "prompt": prompt, "model": model}
-    (paths.results_dir() / "pages.json").write_text(json.dumps([row] + all_pages(), indent=1), encoding="utf-8")
+    paths.write(paths.results_dir() / "pages.json", json.dumps([row] + all_pages(), indent=1))

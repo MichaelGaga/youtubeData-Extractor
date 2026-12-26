@@ -26,7 +26,7 @@ WORDS = {
 
 
 class _Signals(QObject):
-    checked = Signal(object, bool)
+    checked = Signal(object)
     progress = Signal(int)
     ready = Signal(object)
     failed = Signal(str)
@@ -39,7 +39,7 @@ class UpdateBar(QFrame):
                  words: Callable[[], dict] = lambda: WORDS):
         super().__init__(window)
         self.window_, self.is_busy, self.words = window, is_busy, words
-        self.release, self.checking, self.updating = None, False, False
+        self.release, self.checking, self.updating, self.quiet = None, False, False, False
         self.setObjectName("updateBar")
         self.setAttribute(Qt.WA_StyledBackground, True)
         row = QHBoxLayout(self)
@@ -82,21 +82,23 @@ class UpdateBar(QFrame):
 
     # -- looking for a newer version ------------------------------------------------------------
     def check(self, quiet: bool = False) -> None:
-        if self.checking or self.updating:
+        if self.updating:
             return
-        self.checking = True
+        self.quiet = quiet
         if not quiet:
             self.say(self._say("looking"))
-        threading.Thread(target=lambda: self.sig.checked.emit(updater.check(), quiet), daemon=True).start()
+        if not self.checking:                    # pressed while the first quiet look is still going: that one answers
+            self.checking = True
+            threading.Thread(target=lambda: self.sig.checked.emit(updater.check()), daemon=True).start()
 
-    def on_checked(self, rel, quiet: bool) -> None:
+    def on_checked(self, rel) -> None:
         self.checking = False
         self.release = rel
         if rel and updater.is_newer(rel.version):
             self.say(self._say("ready"), "now", "later")
             if "--press-update" in sys.argv:      # the build's own test presses the button this way
                 self.go.click()
-        elif not quiet:
+        elif not self.quiet:
             self.say(self._say("newest" if rel else "offline"))
 
     # -- installing it --------------------------------------------------------------------------
