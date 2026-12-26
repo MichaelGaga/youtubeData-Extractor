@@ -416,14 +416,17 @@ def test_looking_for_models_that_arent_there(qt, win, monkeypatch):
 
 
 def test_a_page_deleted_while_reading_another_is_skipped(qt, win):
+    reader = win.results.reader
     a, b, c = (paths.results_dir() / f"{n}.html" for n in "abc")
     for f in (a, b, c):
         f.write_text(f"page {f.stem}", encoding="utf-8")
-        win.open_page(f)
+        reader.open(f)
     b.unlink()
-    reader = win.results.reader
     reader.back()
     assert "page a" in reader.toPlainText() and len(reader.trail) == 1
+    win.open_page(c)                             # a page just finished while an old one was open
+    click(win.results.back)
+    assert win.results.table.isVisible() and not reader.trail
 
 
 def test_pop_ups_show_text_as_it_is_and_esc_never_says_yes(qt, win):

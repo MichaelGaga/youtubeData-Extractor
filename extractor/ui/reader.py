@@ -36,8 +36,11 @@ class Reader(QTextBrowser):
         self.text, self.wide = "", False
         self.trail = []             # the pages Back goes through, each with how far down it was
 
-    def open(self, page: Path) -> None:
+    def open(self, page: Path, fresh: bool = False) -> None:
+        """Fresh means Back goes to the list, whatever was showing before."""
         text = page.read_text(encoding="utf-8")
+        if fresh:
+            self.trail = []
         if self.trail:
             self.trail[-1][1] = self.verticalScrollBar().value()
         self.trail.append([page, 0])

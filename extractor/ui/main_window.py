@@ -558,7 +558,7 @@ class MainWindow(QMainWindow):
     def open_page(self, path) -> None:
         """Shows a finished page in the app."""
         try:
-            self.results.reader.open(path)
+            self.results.reader.open(path, fresh=True)
         except OSError:
             self.results.reload()
             self.tell("Page not found", "That page can't be opened. It may have been moved or deleted.")
