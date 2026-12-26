@@ -181,6 +181,7 @@ def main(exe: str) -> None:
     app.press("Find models")
     time.sleep(3)
     app.type_in(combos[1], "qwen2.5:1.5b")
+    keyboard.send_keys("{ENTER}")                # closes the list of matches
     picture("5-other-ai")
     app.press("Read the ticked videos")
     page = wait(lambda: next((f for f in pages.glob("Digest*.html") if f != page), None), "the second page", 900)

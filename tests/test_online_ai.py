@@ -62,6 +62,7 @@ def test_claude(server):
 @pytest.mark.parametrize("reply,kind,words", [
     (Reply({"error": {"message": f"Incorrect API key: {KEY}"}}, 401), AiGone, "didn't accept your key"),
     (Reply([{"error": {"message": "API key not valid."}}], 400), AiGone, "didn't accept your key"),
+    (Reply({"message": "Wrong API Key", "code": "wrong_api_key"}, 401), AiGone, "It said: Wrong API Key"),
     (Reply({"error": {"message": "no credits"}}, 402), AiGone, "out of credit"),
     (Reply({"error": {"message": "daily limit"}}, 429, **{"retry-after": "9000"}), AiGone, "limit"),
     (Reply(None, 503), AiGone, "trouble"),

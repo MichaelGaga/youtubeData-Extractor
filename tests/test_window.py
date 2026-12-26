@@ -283,7 +283,7 @@ def test_any_other_ai_by_its_address(qt, win, monkeypatch):
     p.site.setText("localhost:1234")             # no key needed
     p.find_models()
     wait(qt, lambda: p.model.count())
-    p.model.setCurrentText("local-model")
+    assert p.model.currentText() == "local-model"      # the only one, so there is nothing to choose
     monkeypatch.setattr(engine, "run", lambda items, a, b, one, *_: asked.append(one) or (_ for _ in ()).throw(RuntimeError("enough")))
     click(p.read)
     wait(qt, lambda: not p.busy)

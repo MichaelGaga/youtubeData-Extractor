@@ -313,7 +313,7 @@ class PullPage(QWidget):
             now = self.model.currentText()
             self.model.clear()
             self.model.addItems(names)
-            if now in names or place == "ollama":
+            if now in names or place == "ollama" or len(names) == 1:
                 self.model.setCurrentText(now if now in names else names[0])
             else:                                # some cost far more than others, so the choice is yours
                 self.model.setCurrentIndex(-1)
